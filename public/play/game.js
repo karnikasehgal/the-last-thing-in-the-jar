@@ -20,7 +20,7 @@ import { PROPS, rockify, place } from "./props.js";
 import { groundHeight } from "./meadow.js";
 import { makeHound, animateHound, rigHound } from "./hound.js";
 import { makeCastMember, oar, mount, hold, makeExtra, cloneExtra } from "./people.js";
-import { prepareToon, prepareBare } from "./toon.js";
+import { prepareToon, prepareBare, prepareCloth } from "./toon.js";
 import { buildFarBank, FAR } from "./farbank.js";
 import { placeTrinkets, showFound, openCodex, save } from "./lore.js";
 import { lyreInit, pluck } from "./music.js";
@@ -664,8 +664,10 @@ const REAL = ["hermes", "charon", "mikon", "orpheus", "elpenor", "theseus", "pir
 const ASSETS = {}, CLIPS = {};
 const TOON_F = ["persephone", "eurydice", "aunt", "thea", "dancer"];
 const CARTOON = new URLSearchParams(location.search).has("toon");
-const TOON_V = 4; // bump when a character file changes, so no browser keeps an old one
-// /play/?bare: Thea as a realistic bare body (MakeHuman, CC0) dressed only in the game's own gown, for the owner to judge
+const TOON_V = 5; // bump when a character file changes, so no browser keeps an old one
+// /play/?bare: Thea and Mikon as realistic bodies (MakeHuman, CC0) in clothes sewn and draped to their model sheets
+// (docs/model-sheets.md; tools/blender), for the owner to judge
+const SHEET = ["thea"];
 const BARE = new URLSearchParams(location.search).has("bare");
 async function loadAssets(progress) {
   const list = ["head_male", "body_female", "hair_buns", "hair_beard", "hair_long", "hair_simpleparted", "hair_buzzed", "anims",
@@ -679,7 +681,7 @@ async function loadAssets(progress) {
     list.push("toon/rain", "toon/snow", "toon/chiton_short");
   }
   list.push("toon/cerberus", ...PROPS.map(n => "props/" + n));
-  if (BARE) list.push("bare/thea");
+  if (BARE) for (const n of SHEET) list.push("bare/" + n, "bare/" + n + "_cloth");
   let done = 0;
   await Promise.all(list.map(async n => { ASSETS[n.replace("rb/", "rb_").replace("crowd/", "crowd_").replace("toon/", "toon_").replace("props/", "props_").replace("bare/", "bare_")] = await gltf.loadAsync(`assets/${n}.glb${/^(toon|bare)\//.test(n) ? "?v=" + TOON_V : ""}`); progress(++done / list.length); }));
   if (CARTOON) {
@@ -688,7 +690,7 @@ async function loadAssets(progress) {
     for (let i = 0; i < 9; i++) ASSETS["crowd_f" + i] = ASSETS.toon_rain;
     for (let i = 0; i < 10; i++) ASSETS["crowd_m" + i] = ASSETS.toon_snow;
   }
-  if (BARE) ASSETS.rb_thea = prepareBare(ASSETS.bare_thea);
+  if (BARE) for (const n of SHEET) { ASSETS["rb_" + n] = prepareBare(ASSETS["bare_" + n]); prepareCloth(ASSETS["bare_" + n + "_cloth"]); }
   for (const a of ASSETS.anims.animations) CLIPS[a.name] = a;
   dressWorld();
   rigHound(hound, ASSETS.toon_cerberus); // the real dog takes over from the puppet

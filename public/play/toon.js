@@ -61,10 +61,18 @@ export function prepareBare(g) {
       const s = new THREE.MeshPhysicalMaterial({name: m.name, map: m.map, roughness: .58, specularIntensity: .45, specularColor: new THREE.Color(0xffe8dc),
         sheen: .35, sheenRoughness: .55, sheenColor: new THREE.Color(0xff9a7a)});
       s.userData = {...m.userData}; o.material = s;
-    } else if (/hair/.test(m.name)) { Object.assign(m, {transparent: false, depthWrite: true, alphaTest: .45, roughness: .42}); m.userData.hair = true; o.castShadow = true; } /* (exported as blended, which also turned off its depth: the scalp drew over it) */
+    } else if (/hair/.test(m.name)) { Object.assign(m, {transparent: false, depthWrite: true, alphaTest: .45, roughness: .62, metalness: 0}); m.userData.hair = true; o.castShadow = true; } /* (exported as blended, which also turned off its depth: the scalp drew over it) (soft, not glossy) */
     else if (/brow|lash/.test(m.name)) Object.assign(m, {transparent: true, depthWrite: false, alphaTest: .05});
     else if (/eyes/.test(m.name)) Object.assign(m, {roughness: .08});
   });
+  return g;
+}
+
+// The clothes sewn for a bare body (tools/blender/sew.py, finish_cloth.py): bound to the same skeleton, so their bones
+// take the same names; people.js puts them on (clothOn) by name.
+export function prepareCloth(g) {
+  prepareToon(g, MH);
+  g.scene.traverse(o => { if (o.isMesh) o.userData.sewn = true; });
   return g;
 }
 
