@@ -87,8 +87,8 @@ if (LIGHT === "neutral") {
 const gl = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder), ASSETS = {};
 const base = ID.replace(/_(bank|alive|meadow)$/, ""), files = ["rb/anims_m", "rb/anims_f", "rb/anims_mx", "rb/anims_fx"], EXTRA = /^crowd\/[fm]\d+$/.test(ID);
 if (EXTRA) files.push(ID); else if (BARE) files.push("bare/" + base, "bare/" + base + "_cloth"); else if (TOON) files.push("toon/rain", "toon/snow", "toon/chiton_short"); else files.push("rb/" + base);
-await Promise.all(files.map(async n => { ASSETS[n.replace("/", "_")] = await gl.loadAsync(`assets/${n}.glb`); }));
-if (BARE) { ASSETS["rb_" + base] = prepareBare(ASSETS["bare_" + base]); prepareCloth(ASSETS["bare_" + base + "_cloth"]); }
+await Promise.all(files.map(async n => { ASSETS[n.replace("/", "_")] = await gl.loadAsync(`assets/${n}.glb`).catch(e => { if (!n.endsWith("_cloth")) throw e; }); })); // (a body may not have its sewn clothes yet)
+if (BARE) { ASSETS["rb_" + base] = prepareBare(ASSETS["bare_" + base]); if (ASSETS["bare_" + base + "_cloth"]) prepareCloth(ASSETS["bare_" + base + "_cloth"]); }
 if (TOON) { for (const k of ["toon_rain", "toon_snow", "toon_chiton_short"]) prepareToon(ASSETS[k]); ASSETS["rb_" + base] = ["persephone", "eurydice", "aunt", "thea", "dancer"].includes(base) ? ASSETS.toon_rain : ASSETS.toon_snow; }
 const person = EXTRA ? makeExtra(ASSETS[ID.replace("/", "_")], {ASSETS, scene, seated: SEATED, female: ID.includes("/f"), colors: [0x8a5a7a, 0xd8c8b0, 0xe8e0d0]})
   : makeCastMember(ID, {ASSETS, CLIPS: {}, scene, seated: SEATED});

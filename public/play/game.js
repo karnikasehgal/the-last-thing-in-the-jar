@@ -667,7 +667,7 @@ const CARTOON = new URLSearchParams(location.search).has("toon");
 const TOON_V = 5; // bump when a character file changes, so no browser keeps an old one
 // /play/?bare: Thea and Mikon as realistic bodies (MakeHuman, CC0) in clothes sewn and draped to their model sheets
 // (docs/model-sheets.md; tools/blender), for the owner to judge
-const SHEET = ["thea"];
+const SHEET = ["thea", "mikon"];
 const BARE = new URLSearchParams(location.search).has("bare");
 async function loadAssets(progress) {
   const list = ["head_male", "body_female", "hair_buns", "hair_beard", "hair_long", "hair_simpleparted", "hair_buzzed", "anims",

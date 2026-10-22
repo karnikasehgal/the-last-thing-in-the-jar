@@ -496,6 +496,7 @@ const LOOKS = {
   }},
   // Mikon: nobody in particular. A plain undyed tunic, a few days of beard, an olive pit's worth of bad luck.
   mikon: {tone: 0xf3dcc2, hair: ["hair_buzzed", "hair_beard"], hairColor: 0x3b2a1c, dress(p, B, body) {
+    if (p.bare && p.clothSet) return mikonSheet(p, B, body); // (his model sheet: the sewn chiton, cord and himation)
     if (p.toon) { beard(p, body, 0x2a1d14, {thick: .003, chin: 0, moustache: false, stubble: true}); return mensDrape(p, B, body, {color: 0xb0a284, style: "plain"}); }
     beard(p, body, 0x3b2a1c, {thick: .004, chin: 0, moustache: false}); // a few days of it
     put(p, wrap(body, UPPER, {mat: cloth(0xa89a80), clip: `${NECKLINE} && ${SLEEVE(.34)} && b.y > .97`}));
@@ -503,6 +504,7 @@ const LOOKS = {
     put(p, drape(body, {from: 1.03, to: .99, mat: cloth(0x4a3a2a), off: .025, flare: 0, folds: 0, weightsAt: boneWeights(B, [["pelvis", 1]])}));
   }},  // Mikon a year on, sitting on the bank: the same clothes, long enough to cover him seated
   mikon_bank: {as: "mikon", tone: 0xf3dcc2, hair: ["hair_buzzed", "hair_beard"], hairColor: 0x3b2a1c, dress(p, B, body) {
+    if (p.bare && p.clothSet) return mikonSheet(p, B, body);
     if (p.toon) { beard(p, body, 0x3b2a1c, {thick: .006, chin: .05}); return mensDrape(p, B, body, {color: 0xb0a284, style: "plain"}); }
     beard(p, body, 0x3b2a1c, {thick: .006, chin: .05}); // a year of it
     put(p, wrap(body, UPPER, {mat: cloth(0xa89a80), clip: `${NECKLINE} && ${SLEEVE(.34)} && b.y > .97`}));
@@ -866,7 +868,7 @@ function coverMask(person, parts) {
       o.getVertexPosition(i, p); p.applyMatrix4(o.matrixWorld); nn.fromBufferAttribute(N, i).applyMatrix3(nm).normalize();
       for (let k = 0; k < 2; k++) C[i * 2 + k] = meets(sets[k], p, nn) ? 1 : 0;
       // a skirt to the floor covers the legs whole, standing (a ray from inside a thigh can graze past the cloth)
-      if (person.coverBy.legs) { let lw = 0; for (let c = 0; c < 4; c++) if (legB[comp(si, i, c)]) lw += comp(sw, i, c); if (lw > .5 && p.y < person.coverBy.legs) C[i * 2] = 1; }
+      if (person.coverBy.legs) { let lw = 0; for (let c = 0; c < 4; c++) if (legB[comp(si, i, c)]) lw += comp(sw, i, c); if (lw > .5 && p.y > person.coverBy.legs[0] && p.y < person.coverBy.legs[1]) C[i * 2] = 1; }
     }
     const E = C.slice(), ix = g.index.array; // (one ring in from every edge of the covered skin)
     for (let t = 0; t < ix.length; t += 3) for (let k = 0; k < 2; k++) if (!C[ix[t] * 2 + k] || !C[ix[t + 1] * 2 + k] || !C[ix[t + 2] * 2 + k]) E[ix[t] * 2 + k] = E[ix[t + 1] * 2 + k] = E[ix[t + 2] * 2 + k] = 0;
@@ -890,7 +892,7 @@ const goldLeaf = Object.assign(gold.clone(), {side: THREE.DoubleSide});
 function theaSheet(p, B, body) {
   const M = sheetMaterials();
   const w = wearSewn(p, [["thea_chiton", M.silk, 0], ["thea_veil", M.veil, 3], ["thea_straps", gold, 1], ["thea_gauntlets", M.tulle, 2]]);
-  p.coverBy = {stand: w.stand.filter(m => /chiton/.test(m.name)), sit: w.sit.filter(m => /chiton/.test(m.name)), legs: .9 * p.root.scale.y}; /* (to the floor: her legs, up to the hips) */
+  p.coverBy = {stand: w.stand.filter(m => /chiton/.test(m.name)), sit: w.sit.filter(m => /chiton/.test(m.name)), legs: [-1, .9 * p.root.scale.y]}; /* (to the floor: her legs, up to the hips) */
   // the gold, measured on her (the tailor's space): a flat strap necklace with seed pendants at the base of the neck,
   // snakes round both upper arms under the sleeves, drops at the ears, the myrtle wreath over the veil, silver chains
   // across the crown under it
@@ -934,6 +936,25 @@ function armletFit(p, B, side, t) {
   for (let i = 0; i < B.N; i++) if (B.dom[i] === "upperarm_" + side) { q.set(B.P[i * 3], B.P[i * 3 + 1], B.P[i * 3 + 2]).sub(m); const along = q.dot(ax); if (Math.abs(along) < .012) rs.push(q.addScaledVector(ax, -along).length()); }
   rs.sort((u, v) => u - v); a.scale.setScalar(((rs[Math.floor(rs.length * .6)] || .035) + .003) / .042); a.updateMatrixWorld(true);
   return a;
+}
+// Mikon to his sheet: the long chiton of undyed oatmeal wool and linen with its one woven stripe above the hem, the dark
+// wool cord, the warm charcoal himation, worn brown sandals, two dull gold pins; a small leather purse on the cord
+function mikonSheet(p, B, body) {
+  const M = SHEET;
+  M.oatmeal ||= new THREE.MeshStandardMaterial({name: "wool-linen", color: 0xffffff, map: bandTex("#bfae8e", [[.0085, .017, "#a99878"]]), roughness: .95, side: THREE.DoubleSide});
+  M.charcoal ||= new THREE.MeshPhysicalMaterial({name: "wool", color: 0x2b2622, roughness: .9, sheen: .35, sheenRoughness: .8, sheenColor: new THREE.Color(0x5a524a), side: THREE.DoubleSide,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2}); /* (drawn over the chiton where the two lie a few millimetres apart) */
+  M.brown ||= new THREE.MeshStandardMaterial({name: "cord", color: 0x4a3626, roughness: .92});
+  M.leather ||= new THREE.MeshStandardMaterial({name: "leather", color: 0x4a3626, roughness: .6, side: THREE.DoubleSide});
+  M.dullGold ||= new THREE.MeshStandardMaterial({name: "dull gold", color: 0xc9a24a, roughness: .55, metalness: .8});
+  const w = wearSewn(p, [["mikon_chiton", M.oatmeal, 0], ["mikon_himation", M.charcoal, 1], ["mikon_cord", M.brown, 2], ["mikon_pins", M.dullGold, 2], ["mikon_sandals", M.leather, 0]]);
+  // the skin under the clothes isn't drawn: the chiton covers him to the middle of the shin, the himation over it
+  p.coverBy = {stand: w.stand, sit: w.sit, legs: [.34 * p.root.scale.y, .85 * p.root.scale.y]};
+  // the purse, on the cord at his right hip, in front
+  const hip = p.bones.pelvis.getWorldPosition(new THREE.Vector3()).applyMatrix4(B.toNorm || new THREE.Matrix4());
+  let fz = -9; for (let i = 0; i < B.N; i++) if (Math.abs(B.P[i * 3 + 1] - (hip.y + .02)) < .02 && Math.abs(B.P[i * 3] + .1) < .03) fz = Math.max(fz, B.P[i * 3 + 2]);
+  const purse = new THREE.Mesh(new THREE.SphereGeometry(.035, 10, 7), M.leather); purse.scale.set(1, 1.25, .55);
+  mount(p, "pelvis", purse, new THREE.Vector3(-.1, hip.y - .02, fz + .055));
 }
 // Eurydice's wedding dress: ivory silk in fine pleats with a liquid sheen, draped like a sari over one shoulder.
 // A one-shoulder bodice; a pleated sash crossing from the left shoulder to the right hip; the midriff bare; a skirt slung

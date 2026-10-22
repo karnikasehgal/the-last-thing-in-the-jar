@@ -51,11 +51,16 @@ CAST = {
     # Mikon: a stocky, pear-shaped man of about 40, 1.68 m: short legs, a round belly, broad soft shoulders, big hands;
     # olive, weathered skin with two days of dark stubble; short black curls thinning on top; thick black brows.
     "mikon": dict(height=1.68, prefix="mikon_",
-        phenotype={"gender": 1.0, "age": 0.615, "muscle": 0.5, "weight": 0.8, "proportions": 0.25, "height": 0.3,
+        # (the sheet's values, then pushed until the built body meets the sheet's landmarks, which matter more: built at
+        # weight .8 he measured 91 cm round the chest, 88 the belly, 100 the hips and his knee 55 cm up, against 112,
+        # 112, 110 and 46)
+        phenotype={"gender": 1.0, "age": 0.615, "muscle": 0.5, "weight": 1.0, "proportions": 0.25, "height": 0.3,
                    "race": {"caucasian": 0.8, "asian": 0.05, "african": 0.15}},
-        targets=[("stomach-pregnant-incr", .4), ("measure-upperleg-height-decr", .3), ("measure-lowerleg-height-decr", .2),
+        targets=[("stomach-pregnant-incr", 1.0), ("measure-upperleg-height-decr", 1.0), ("measure-lowerleg-height-decr", .8),
             ("measure-shoulder-dist-incr", .2), ("measure-neck-circ-incr", .3), ("head-round", .4), ("nose-volume-incr", .5),
-            ("nose-scale-horiz-incr", .3), ("l-eye-scale-incr", .2), ("r-eye-scale-incr", .2), ("l-hand-scale-incr", .15), ("r-hand-scale-incr", .15)],
+            ("nose-scale-horiz-incr", .3), ("l-eye-scale-incr", .2), ("r-eye-scale-incr", .2), ("l-hand-scale-incr", .15), ("r-hand-scale-incr", .15),
+            ("measure-hips-circ-incr", .3), ("measure-bust-circ-incr", .5), ("measure-waist-circ-incr", .6), ("torso-scale-horiz-incr", .15),
+            ("l-upperleg-fat-incr", .4), ("r-upperleg-fat-incr", .4), ("l-upperarm-fat-incr", .4), ("r-upperarm-fat-incr", .4)],
         skin="skins/middleage_caucasian_male/middleage_lightskinned_male_diffuse.png",
         eyes="brown", eyebrows="eyebrow009", eyelashes="eyelashes01", hair="short02",
         hair_rgb=(.0103, .0074, .0060), hair_gain=1.0, brow_rgb=(.012, .008, .006), lash_rgb=(.01, .007, .005)),
@@ -205,37 +210,40 @@ if WHO == "mikon":
     # olive, warmer and darker than the pale skin painted: each channel scaled so the skin's average lands on a weathered
     # olive (linear), keeping all the painted light, shade and pores
     sk = px[:, :, :3].reshape(-1, 3); lum = sk @ np.array([.2126, .7152, .0722]); mid = (lum > np.percentile(lum, 30)) & (lum < np.percentile(lum, 90))
-    mean = sk[mid].mean(0); OLIVE = np.array([.40, .245, .145])
+    mean = sk[mid].mean(0); OLIVE = np.array([.47, .315, .19])
     px[:, :, :3] = np.clip(px[:, :, :3] * (OLIVE / mean), 0, 1)
     ev = [eyes.matrix_world @ v.co for v in eyes.data.vertices]; eye = sum(ev, mathutils.Vector()) / len(ev)
     head = bw("head"); front = min(v.y for v in ev)
     bodyv = [body.matrix_world @ v.co for v in body.data.vertices]
     face = [p for p in bodyv if abs(p.x) < .03 and p.z < eye.z and p.z > eye.z - .16 and p.y < front + .02]
-    nose_tip = min(face, key=lambda p: p.y); chin = min((p for p in bodyv if abs(p.x) < .01 and p.y < head.y and p.z > eye.z - .2 and p.z < nose_tip.z - .04), key=lambda p: p.z)
+    nose_tip = min(face, key=lambda p: p.y); chin = min((p for p in bodyv if abs(p.x) < .01 and p.y < nose_tip.y + .06 and p.z > eye.z - .2 and p.z < nose_tip.z - .04), key=lambda p: p.z)  # (the point of the chin, not the throat)
     mouth_z = nose_tip.z - (nose_tip.z - chin.z) * .42; ear_y = head.y + .005
     print("FACE eye", tuple(round(x, 3) for x in eye), "nose", tuple(round(x, 3) for x in nose_tip), "chin", tuple(round(x, 3) for x in chin), "mouth z", round(mouth_z, 3))
     def stubble(p):
         # two days of beard: the jaw, chin, upper lip and the top of the throat; not the lips, not the cheeks above the bone
         if p.y > ear_y: return 0.0
-        w = ss(nose_tip.z - .004, nose_tip.z - .022, p.z) * ss(ear_y, ear_y - .025, p.y)
-        w *= 1 - ss(.028, .045, abs(p.x)) * ss(mouth_z + .035, mouth_z + .055, p.z)  # (the cheeks above the moustache line)
+        # (its upper edge slants from under the nose down to the jaw corner, and fades over a few centimetres)
+        edge = nose_tip.z - .012 - abs(p.x) * .45
+        w = ss(edge + .012, edge - .02, p.z) * ss(ear_y, ear_y - .03, p.y)
         w = max(w, ss(chin.z - .07, chin.z - .03, p.z) * ss(chin.z + .01, chin.z - .01, p.z) * ss(head.y + .02, head.y - .03, p.y))  # under the jaw
         lips = ((p.x / .027) ** 2 + ((p.z - mouth_z) / .0105) ** 2)
         w *= ss(.75, 1.25, lips)
         return float(max(0.0, min(1.0, w)))
-    M = blur(raster(body, stubble, S), 3)
+    M = blur(raster(body, stubble, S), 7)
     rng = np.random.default_rng(7); grain = rng.random((S, S)).astype(np.float32); grain = .55 + .45 * (grain > .45)
     d = (M * grain)[:, :, None]
-    px[:, :, :3] = px[:, :, :3] * (1 - .62 * d) + np.array([.018, .02, .024]) * .62 * d
+    px[:, :, :3] = px[:, :, :3] * (1 - .5 * d) + np.array([.02, .022, .026]) * .5 * d
     # weathered by the market: the face and the forearms a little darker and redder
     def sun(p):
-        if p.z > eye.z - .3 and p.y < head.y + .02 and abs(p.x) < .1: return .8
+        face_w = .8 * ss(head.y + .04, head.y - .02, p.y) * ss(eye.z - .34, eye.z - .24, p.z) * ss(.12, .08, abs(p.x))
+        if face_w > 0: return face_w
         hand = bw("hand_l") if p.x > 0 else bw("hand_r"); elbow = bw("lowerarm_l") if p.x > 0 else bw("lowerarm_r")
         a = elbow - hand; t = (p - hand).dot(a) / a.length_squared
         return .9 * ss(.95, .6, t) * ss(-.6, -.2, t) if (p - (hand + a * max(0, min(1, t)))).length < .08 else 0.0
     T = blur(raster(body, sun, S), 10)[:, :, None]
     px[:, :, :3] *= 1 - T * np.array([.12, .17, .22])
     skin_img = new_image("mikon_skin", px)
+    if os.environ.get("DUMP"): skin_img.filepath_raw = os.environ["DUMP"]; skin_img.file_format = "PNG"; skin_img.save()
     del px, M, T, grain, d
 
 # plain materials the glTF exporter carries over exactly: an image, a roughness
@@ -259,11 +267,22 @@ if WHO == "mikon":
     top = max((hair.matrix_world @ v.co).z for v in hair.data.vertices)
     thin_crown = lambda p: float(ss(top - .07, top - .015, p.z) * ss(.075, .03, abs(p.x)) * ss(.09, .02, abs(p.y - crown.y)))
     Mh = blur(raster(hair, thin_crown, H), 4)
+    # and the cap's long sideburns trimmed at the top of the ear (they hung over his cheeks as dark sheets)
+    ev = [eyes.matrix_world @ v.co for v in eyes.data.vertices]; ez = sum(p.z for p in ev) / len(ev)
+    trim = lambda p: float(ss(ez + .005, ez - .02, p.z) * ss(bw("head").y + .04, bw("head").y, p.y))
+    Mt = blur(raster(hair, trim, H), 3); hp[:, :, 3] *= 1 - Mt
     rng = np.random.default_rng(3); hp[:, :, 3] *= 1 - .8 * Mh * (.6 + .4 * rng.random((H, H)))
     hair_img = new_image("mikon_hair", hp)
+eye_img = image(asset("eyes/materials/%s_eye.png" % C["eyes"]))
+if WHO == "mikon":
+    # warm dark brown eyes (the stock "brown" iris is nearly red): the iris's own pattern, recoloured
+    ep = pixels(eye_img).copy(); rgb = ep[:, :, :3]; mx = rgb.max(2); mn = rgb.min(2); sat = (mx - mn) / (mx + 1e-4)
+    iris = (sat > .45)[:, :, None]; lum = (rgb @ np.array([.2126, .7152, .0722]))[:, :, None]
+    ep[:, :, :3] = np.where(iris, np.clip(lum * np.array([2.1, 1.25, .7]), 0, 1), rgb)
+    eye_img = new_image("mikon_eyes", ep)
 mats = {
     "body": material("skin_body", skin_img, .5),
-    "eyes": material("eyes", image(asset("eyes/materials/%s_eye.png" % C["eyes"])), .15),
+    "eyes": material("eyes", eye_img, .15),
     "eyebrows": material("brows", recolor(image(asset("eyebrows", C["eyebrows"], C["eyebrows"] + ".png")), C["brow_rgb"]), .7, True),
     "eyelashes": material("lashes", recolor(image(asset("eyelashes", C["eyelashes"], C["eyelashes"] + ".png")), C["lash_rgb"]), .7, True),
     "teeth": material("teeth", image(asset("teeth/teeth_base/teeth.png")), .3),
@@ -343,13 +362,14 @@ thin(teeth, [(lambda p, g: 0, .1)])
 
 # to the exact height in metres
 bpy.context.view_layer.update()
-k = C["height"] / max((body.matrix_world @ v.co).z for v in body.data.vertices)
-print("SCALE", k)
+zs = [(body.matrix_world @ v.co).z for v in body.data.vertices]; z0 = min(zs)
+k = C["height"] / (max(zs) - z0)  # (shorter legs leave the feet off the ground: stood back on it)
+print("SCALE", k, "ground", round(z0, 4))
 bpy.ops.object.select_all(action="DESELECT")
 for o in [rig] + meshes: o.select_set(True)
 bpy.context.view_layer.objects.active = rig
-rig.scale = (k, k, k)
-bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+rig.scale = (k, k, k); rig.location.z -= z0 * k
+bpy.ops.object.transform_apply(location=True, rotation=False, scale=True)
 tris = 0
 for m in meshes: m.data.calc_loop_triangles(); tris += len(m.data.loop_triangles); print("TRIS", m.name, len(m.data.loop_triangles))
 print("TRIS total", tris)

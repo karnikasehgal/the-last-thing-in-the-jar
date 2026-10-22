@@ -69,11 +69,11 @@ def normalize(acc, keep=4):
 def neighbours(o):
     bm = bmesh.new(); bm.from_mesh(o.data); bm.verts.ensure_lookup_table()
     nb = [[e.other_vert(v).index for e in v.link_edges] for v in bm.verts]; bm.free(); return nb
-def clear_of(o, bvh, gap):
+def clear_of(o, bvh, gap, far=.06):
     n = 0
     for v in o.data.vertices:
         loc, nrm, fi, d = bvh.find_nearest(v.co)
-        if loc is None or d > .06: continue
+        if loc is None or d > far: continue
         s = (v.co - loc).dot(nrm)
         if s < gap: v.co = v.co + nrm * (gap - s); n += 1
     return n
@@ -105,7 +105,7 @@ def bind(o, src, bvh, rule, smooth_it=4, stick=None):
     Wt, keep = [], []
     for v in o.data.vertices:
         acc, d = skin_weights(v.co, src, bvh); w = rule(v.co, acc, d)
-        if w is None: w = rule(v.co, trunk_weights(v.co, src), d)  # (the nearest skin was an arm's)
+        if w is None: w = rule(v.co, trunk_weights(v.co, src), d) or {"spine_03": 1.0}  # (the nearest skin was an arm's)
         Wt.append(w); keep.append(1 if stick and stick(v.co) else .5 + .5 * ss(.045, .02, d))
     nb = neighbours(o)
     for _ in range(smooth_it):
@@ -202,7 +202,7 @@ def arm_capsules(keys, space):
     return caps
 def seg_dist(p, a, b):
     ab = b - a; t = max(0, min(1, (p - a).dot(ab) / max(1e-9, ab.length_squared))); return (p - (a + ab * t)).length
-def keep_arms_out(o, caps, sleeve, body_bvh, margin=None):
+def keep_arms_out(o, caps, sleeve, body_bvh, margin=None, steps=20):
     if margin is None: margin = .012 if o.name.endswith("_sit") else .01  # (seated, the arms rest on the cloth: a little more room)
     # sleeve(p): this cloth belongs on the arm (leave it); cloth inside any capsule moves in toward the body's axis
     if not caps: return 0
@@ -213,7 +213,7 @@ def keep_arms_out(o, caps, sleeve, body_bvh, margin=None):
         loc = body_bvh.find_nearest(p)[0]
         if loc is None or (loc - p).length < 1e-4: continue
         d = (loc - p).normalized(); q = p.copy(); hit = False  # (toward the skin under it: in under a hanging arm, down under a forearm on the lap)
-        for _ in range(20):  # (8 cm at most)
+        for _ in range(steps):  # (8 cm at most)
             if all(seg_dist(q, a, b) > r + margin for a, b, r in caps): break
             hit = True; q = q + d * .004
         if hit: move[v.index] = q - p
@@ -440,6 +440,183 @@ def thea():
     garments.append(finish(sl, "thea_gauntlets"))
     return garments
 
+def body_part(name, test, lift):
+    # a copy of the skin's own faces where test(vertex index) holds, a breath off it, moving exactly as the skin does
+    o = body.copy(); o.data = body.data.copy(); sc.collection.objects.link(o)
+    for m in list(o.modifiers): o.modifiers.remove(m)
+    bm = bmesh.new(); bm.from_mesh(o.data)
+    bmesh.ops.delete(bm, geom=[f for f in bm.faces if not all(test(v.index) for v in f.verts)], context="FACES")
+    bm.normal_update()
+    for v in bm.verts: v.co = v.co + v.normal * lift
+    bm.to_mesh(o.data); bm.free(); o.name = name; return o
+def tube(name, pts, r, closed=False):
+    # a round cord along a path (a curve with a bevel, made a mesh)
+    cu = bpy.data.curves.new(name, "CURVE"); cu.dimensions = "3D"; cu.bevel_depth = r; cu.bevel_resolution = 0; cu.resolution_u = 1
+    sp = cu.splines.new("POLY"); sp.points.add(len(pts) - 1)
+    for k, p in enumerate(pts): sp.points[k].co = (p.x, p.y, p.z, 1)
+    sp.use_cyclic_u = closed
+    o = bpy.data.objects.new(name, cu); sc.collection.objects.link(o); bpy.context.view_layer.update()
+    me = bpy.data.meshes.new_from_object(o.evaluated_get(bpy.context.evaluated_depsgraph_get())); bpy.data.objects.remove(o)
+    m = bpy.data.objects.new(name, me); sc.collection.objects.link(m); m.data.uv_layers.new(name="UVMap"); return m
+
+def mikon():
+    global SEATED_CLIPS; SEATED_CLIPS = ("sittable", "choke")  # (he sits at the table; he chokes there)
+    belt_z = sc["sew_belt_z"]
+    ch_st, ch_si, hm_st, hm_si = (bpy.data.objects[n] for n in ("chiton_stand", "chiton_sit", "himation_stand", "himation_sit"))
+    pelvis_z = W("pelvis").z; CY = W("spine_02").y
+    horiz = lambda p: Vector((p.x, p.y - CY, 0)).normalized() if abs(p.x) + abs(p.y - CY) > 1e-4 else Vector((0, -1, 0))
+    sc.frame_set(F_SIT); bpy.context.view_layer.update()
+    sit_belt = (arm.matrix_world @ arm.pose.bones["pelvis"].head).z + belt_z - pelvis_z
+    sc.frame_set(1)
+    # weights. The chiton: below the belt no hand moves it, and below the hips it hangs from the pelvis at 0.7 (he walks
+    # a lot: the hem swings, it doesn't split); the cap sleeves ride the upper arms
+    def chiton_rule(p, acc, d):
+        if p.z < belt_z + .01: acc = {k: x for k, x in acc.items() if not k.startswith(ARMS)}
+        if not acc: return None
+        if p.z < pelvis_z:
+            t = min(1, (pelvis_z - p.z) / .25) * .7; acc = {k: x * (1 - t) for k, x in acc.items()}; acc["pelvis"] = acc.get("pelvis", 0) + t
+        return acc
+    def chiton_rule_sit(p, acc, d):
+        if p.z < sit_belt + .01: acc = {k: x for k, x in acc.items() if not k.startswith(ARMS)}
+        return acc or None
+    # the himation: the skin's own weights where it lies on him (an arm only where it lies on one: the end over the
+    # left forearm), never a leg or foot; below the hips, the pelvis
+    def mantle_rule(p, acc, d, low_z):
+        acc = {k: x for k, x in acc.items() if (d < .03 or not k.startswith(ARMS)) and not k.startswith(("calf_", "foot_", "ball_"))}
+        if not acc: return None
+        if p.z < low_z:
+            t = min(1, (low_z - p.z) / .25) * .7; acc = {k: x * (1 - t) for k, x in acc.items()}; acc["pelvis"] = acc.get("pelvis", 0) + t
+        return acc
+    smooth(ch_st, .2, 2); smooth(ch_si, .2, 2); smooth(hm_st, .25, 2); smooth(hm_si, .25, 2)
+    for o, b in ((ch_st, REST_BVH), (hm_st, REST_BVH), (ch_si, SIT_BVH), (hm_si, SIT_BVH)): log(o.name, "cleared", clear_of(o, b, .004))
+    for o in (ch_si, hm_si):  # the wedding bench under him
+        for v in o.data.vertices:
+            p = v.co
+            if -.18 < p.y < .18 and p.z < .487:
+                if p.z > .44: p.z = .487
+                elif p.y > 0: p.y = .182
+                else: p.y = -.182
+    # the round of the hips settled standing out from him like a hoop (heavy wool, held stiff by its own folds): drawn in
+    # to hang within a few centimetres of the chiton under it, the folds kept, softly
+    RT0 = trunk_bvh(REST)
+    def tame(o, bvh, zmax, gap=.06):
+        moved = []
+        for v in o.data.vertices:
+            if v.co.z > zmax: continue
+            loc, nrm, fi, d = bvh.find_nearest(v.co)
+            if loc is None or d <= gap: continue
+            k = ss(zmax, zmax - .1, v.co.z); v.co = v.co + (loc - v.co).normalized() * (d - gap) * .8 * k; moved.append(v.index)
+        if moved: relax(o, moved, REST_BVH, it=4, k=.4)
+        return len(moved)
+    log("himation drawn in:", tame(hm_st, RT0, belt_z + .02))
+    caps = {}
+    if POSES:
+        global CAP; CAP = tuple(min(r, .05) for r in arm_radii()); log("arm radii", [round(r, 3) for r in CAP])  # (his soft upper arm measured 7 cm round the bone, the armpit with it)
+        keys = list(json.load(open(POSES))["poses"])
+        seated = lambda k: k.startswith(SEATED_CLIPS) or k.startswith("sit")
+        rest_segs = [(W("upperarm_" + s), W("lowerarm_" + s)) for s in "lr"]
+        sc.frame_set(F_SIT); bpy.context.view_layer.update(); PB = lambda n: arm.matrix_world @ arm.pose.bones[n].head
+        sit_segs = [(PB("upperarm_" + s), PB("lowerarm_" + s)) for s in "lr"]; sc.frame_set(1)
+        st_caps = arm_capsules([k for k in keys if not seated(k)], "rest"); si_caps = arm_capsules([k for k in keys if k.startswith(SEATED_CLIPS)], "posed")
+        RT, ST = trunk_bvh(REST), trunk_bvh(SIT)
+        # (the himation's end lies over the left forearm: there it rides the arm, so it isn't moved off it)
+        fa_st = (W("lowerarm_l"), W("hand_l"))
+        sc.frame_set(F_SIT); bpy.context.view_layer.update(); fa_si = (PB("lowerarm_l"), PB("hand_l")); sc.frame_set(1)
+        jobs = [(ch_st, st_caps, rest_segs, REST_BVH, RT, belt_z, None), (hm_st, st_caps, rest_segs, REST_BVH, RT, belt_z, fa_st),
+                (ch_si, si_caps, sit_segs, SIT_BVH, ST, sit_belt, None), (hm_si, si_caps, sit_segs, SIT_BVH, ST, sit_belt, fa_si)]
+        def arms_pass(it, k):
+            for o, cps, segs, bvh, tb, bz, fa in jobs:
+                n = keep_arms_out(o, cps, lambda p: (p.z > bz and any(seg_dist(p, a, a.lerp(b, .8)) < .06 for a, b in segs)) or (fa and seg_dist(p, *fa) < .07), tb, steps=16)
+                if n: relax(o, o["moved"], bvh, it=it, k=k)
+                log(o.name, "out of the arms' way:", n, "cleared", clear_of(o, bvh, .004, .12))
+        arms_pass(4, .5)
+    thin(ch_st, budget * .5); thin(ch_si, budget * .5); thin(hm_st, budget * .43); thin(hm_si, budget * .43)
+    for o, b in ((ch_st, REST_BVH), (hm_st, REST_BVH), (ch_si, SIT_BVH), (hm_si, SIT_BVH)): clear_of(o, b, .004)
+    if POSES: arms_pass(2, .3)
+    # the mantle kept clear of the chiton under it
+    for st, mo, bb in ((ch_st, hm_st, REST_BVH), (ch_si, hm_si, SIT_BVH)):
+        cb = BVHTree.FromObject(st, bpy.context.evaluated_depsgraph_get()); n = 0
+        for v in mo.data.vertices:
+            loc, nrm, fi, d = cb.find_nearest(v.co)
+            if loc is None or d > .02: continue
+            bl = bb.find_nearest(loc); out = (loc - bl[0]).normalized() if bl[0] is not None else nrm
+            if nrm.dot(out) < 0: nrm = -nrm
+            sd = (v.co - loc).dot(nrm)
+            if sd < .009: v.co = v.co + nrm * (.009 - sd); n += 1
+        log("himation cleared of the chiton", n)
+    sleeve = lambda segs, bz: (lambda p: p.z > bz and min(seg_dist(p, a, b) for a, b in segs) < .07)
+    up_rest = [(W("upperarm_" + s), W("lowerarm_" + s)) for s in "lr"]
+    sc.frame_set(F_SIT); bpy.context.view_layer.update(); up_sit = [((arm.matrix_world @ arm.pose.bones["upperarm_" + s].head).copy(), (arm.matrix_world @ arm.pose.bones["lowerarm_" + s].head).copy()) for s in "lr"]; sc.frame_set(1)
+    sit_pelvis = sit_belt - (belt_z - pelvis_z)
+    def arm_only(rule, near):  # (the cap sleeves: upper arm and shoulder weights only, so they ride the arm as it comes down)
+        def r(p, acc, d):
+            acc = rule(p, acc, d)
+            if acc and near(p):
+                a = {k: x for k, x in acc.items() if k.startswith(("upperarm_", "clavicle_"))}
+                if sum(a.values()) > .15: return a
+            return acc
+        return r
+    Wst = bind(ch_st, REST, REST_BVH, arm_only(chiton_rule, sleeve(up_rest, belt_z)), stick=sleeve(up_rest, belt_z))
+    bind(hm_st, REST, REST_BVH, lambda p, a, d: mantle_rule(p, a, d, pelvis_z))
+    Wsi = bind(ch_si, SIT, SIT_BVH, arm_only(chiton_rule_sit, sleeve(up_sit, sit_belt)), stick=sleeve(up_sit, sit_belt)); unpose(ch_si, Wsi)
+    Whs = bind(hm_si, SIT, SIT_BVH, lambda p, a, d: mantle_rule(p, a, d, sit_pelvis - .2)); unpose(hm_si, Whs)
+    garments = [finish(ch_st, "mikon_chiton"), finish(ch_si, "mikon_chiton_sit"), finish(hm_st, "mikon_himation"), finish(hm_si, "mikon_himation_sit")]
+
+    # the cord belt: dark wool, 1.5 cm thick, twice round the outside of the bloused chiton, knotted at the front left
+    # with two ends hanging to mid-thigh; it takes the weights of the chiton under it, so it moves with the cloth
+    cb = BVHTree.FromObject(ch_st, bpy.context.evaluated_depsgraph_get())
+    def ring_at(z, extra):
+        rr = []
+        for k in range(64):
+            a = k / 64 * math.tau; d = Vector((math.cos(a), math.sin(a), 0)); hit = cb.ray_cast(Vector((0, CY, z)) + d * .5, -d, .5)
+            rr.append((hit[0] - Vector((0, CY, z))).length if hit[0] is not None else .17)
+        rr = [max(rr[(k + j) % 64] for j in range(-2, 3)) for k in range(64)]
+        for _ in range(3): rr = [(rr[k - 1] + 2 * rr[k] + rr[(k + 1) % 64]) / 4 for k in range(64)]
+        return [Vector((0, CY, z)) + Vector((math.cos(k / 64 * math.tau), math.sin(k / 64 * math.tau), 0)) * (rr[k] + extra) for k in range(64)]
+    parts = [tube("cord1", ring_at(belt_z + .006, .0085), .0075, True), tube("cord2", ring_at(belt_z - .008, .0085), .0075, True)]
+    a = -math.pi / 2 + .45; knot = Vector((0, CY, belt_z)) + Vector((math.cos(a), math.sin(a), 0)) * .01
+    kp = cb.ray_cast(Vector((knot.x, knot.y, belt_z)) + Vector((math.cos(a), math.sin(a), 0)) * .5, -Vector((math.cos(a), math.sin(a), 0)), .5)[0] or knot
+    kn = horiz(kp); kp = kp + kn * .02
+    bm = bmesh.new(); bmesh.ops.create_icosphere(bm, subdivisions=1, radius=.016); km = bpy.data.meshes.new("knot"); bm.to_mesh(km); bm.free()
+    ko = bpy.data.objects.new("knot", km); sc.collection.objects.link(ko); km.transform(Matrix.Translation(kp)); ko.data.uv_layers.new(name="UVMap"); parts.append(ko)
+    for dx in (-.012, .014):  # the two ends, down over the chiton to mid-thigh
+        pts = []
+        for k in range(9):
+            z = belt_z - .4 * k / 8; q = Vector((kp.x + dx, kp.y, z)); hit = cb.ray_cast(q + kn * .3, -kn, .5)[0]
+            pts.append((hit or q) + kn * .009)
+        parts.append(tube("end", pts, .006))
+    # the two dull bronze-gold disc pins on the shoulders, where the brooches hold it (the 17 cm pins)
+    for side in (1, -1):
+        x = side * (abs(W("upperarm_l").x) * .55 + .02); top = REST_BVH.ray_cast(Vector((x, W("clavicle_l").y - .02, W("head").z + .3)), Vector((0, 0, -1)), 1)[0]
+        hit = cb.ray_cast(top + Vector((0, 0, .2)), Vector((0, 0, -1)), .3)[0] or top
+        bm = bmesh.new(); bmesh.ops.create_cone(bm, cap_ends=True, segments=12, radius1=.012, radius2=.012, depth=.004); dm = bpy.data.meshes.new("pin"); bm.to_mesh(dm); bm.free()
+        dm.transform(Matrix.Translation(hit + Vector((0, -.01, .006))) @ Vector((0, -.3, 1)).normalized().to_track_quat("Z", "Y").to_matrix().to_4x4())
+        po = bpy.data.objects.new("pin", dm); sc.collection.objects.link(po); po.data.uv_layers.new(name="UVMap"); parts.append(po)
+    cord = join(parts[:-2], "mikon_cord"); pins = join(parts[-2:], "mikon_pins")
+    cw = {v.index: {ch_st.vertex_groups[g.group].name: g.weight for g in v.groups} for v in ch_st.data.vertices}
+    def from_cloth(o):
+        # each point takes the weights of the nearest chiton point
+        Wt = []
+        for v in o.data.vertices:
+            loc, nrm, fi, d = cb.find_nearest(v.co); poly = ch_st.data.polygons[fi]
+            j = min(poly.vertices, key=lambda i: (ch_st.data.vertices[i].co - loc).length); Wt.append(normalize(cw[j]))
+        set_weights(o, Wt)
+    from_cloth(cord); from_cloth(pins)
+    garments += [finish(cord, "mikon_cord"), finish(pins, "mikon_pins")]
+    # worn brown sandals: a sole under each foot, a strap round the ankle and one over the instep, cut from his own feet
+    ft = {}
+    for s_ in "lr": ft[s_] = (W("foot_" + s_), W("ball_" + s_))
+    def sandal(i):
+        g = VW[i]; fw = sum(x for k, x in g.items() if k.startswith(("foot_", "ball_", "calf_")))
+        if fw < .5: return False
+        p = body.data.vertices[i].co; side = "l" if p.x > 0 else "r"; ank, ball = ft[side]
+        if p.z < .012: return True                                             # the sole
+        if abs(p.z - (ank.z + .005)) < .011 and g.get("calf_" + side, 0) + g.get("foot_" + side, 0) > .5: return True   # round the ankle
+        mid = ank.lerp(ball, .55); return abs((p - mid).dot((ball - ank).normalized())) < .011 and p.z < ank.z  # over the instep
+    sa = body_part("mikon_sandals", sandal, .0022)
+    garments.append(finish(sa, "mikon_sandals"))
+    return garments
+
 def preview(objs, tag, frame):
     sc.frame_set(frame)
     sc.render.engine = "BLENDER_WORKBENCH"; sc.display.shading.light = "STUDIO"; sc.display.shading.color_type = "OBJECT"
@@ -455,10 +632,10 @@ def preview(objs, tag, frame):
         cam.location = pos; d = Vector((0, 0, .85)) - Vector(pos); cam.rotation_euler = d.to_track_quat("-Z", "Y").to_euler()
         sc.render.filepath = "%s_%s_%s.png" % (PREVIEW, tag, t); bpy.ops.render.render(write_still=True)
 
-garments = {"thea": thea}[WHO]()
+garments = {"thea": thea, "mikon": mikon}[WHO]()
 for o in (REST, SIT): bpy.data.objects.remove(o)
 if PREVIEW:
-    stand = [o for o in garments if not o.name.endswith("_sit")]; sit = [o for o in garments if o.name.endswith("_sit") or "straps" in o.name or "gauntlets" in o.name]
+    stand = [o for o in garments if not o.name.endswith("_sit")]; sit = [o for o in garments if o.name.endswith("_sit") or not any(o.name.endswith(x) for x in ("chiton", "veil", "himation"))]
     preview(stand, "final_stand", 1); preview(sit, "final_sit", F_SIT)
 sc.frame_set(1)
 for o in sc.objects: o.select_set(False)

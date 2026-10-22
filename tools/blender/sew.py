@@ -503,6 +503,138 @@ def thea():
     cloth_on(ve, vpinned, vgoals, organza, [{"head": 1.0}] * len(vverts), start=F_VEIL)
     return {"chiton": ch, "veil": ve, "belt_z": belt_z, "apex": apex[0]}
 
+
+# ---------- Mikon: the long Doric chiton, belted under the belly, and his one good himation ----------
+def mikon():
+    # where the belt goes: under the belly, where the front falls back in under its roundest point
+    prof = []
+    for k in range(70):
+        z = W("pelvis").z - .05 + k * .006
+        hit = BODY_BVH.ray_cast(Vector((0, CY - .5, z)), Vector((0, 1, 0)), 1.0)[0]
+        if hit is not None: prof.append((z, hit.y))
+    belly = min(prof, key=lambda t: t[1])
+    belt_z = next((z for z, y in sorted(prof, reverse=True) if z < belly[0] and y > belly[1] + .035), belly[0] - .08)
+    shoulder_pt = surface_above(W("upperarm_l"), Vector((0, 0, 1)), .1).z
+    log("landmarks: belly", round(belly[0], 3), "belt (under it)", round(belt_z, 3), "shoulder", round(shoulder_pt, 3))
+    E = .025; PW, PL = 1.00, 1.18                  # the rectangle 200 x 118, as a front and back of 100 each
+    NU = int(round(PW / E)); NV = int(round(PL / E))
+    BELT_ROW = int(round((shoulder_pt - belt_z + .08) / E))   # shoulder to belt, plus 8 cm pulled up through it to blouse
+    ARMHOLE = int(round(.24 / E))
+    R = 2 * PW / math.tau                          # the tube starts round (his belly fills an ellipse's narrow sides)
+    z_top = W("clavicle_l").z + .095
+    verts, index = [], {}
+    def vid(panel, i, j):
+        if j > ARMHOLE:
+            if panel == 1 and i == 0: return vid(0, NU, j)
+            if panel == 1 and i == NU: return vid(0, 0, j)
+        key = (panel, i, j)
+        if key not in index:
+            s_ = panel * PW + i * E + ((.004 if i == 0 else -.004) if j <= ARMHOLE and i in (0, NU) else 0)
+            a = -s_ / R
+            index[key] = len(verts); verts.append((R * math.cos(a), CY + R * math.sin(a), z_top - j * E))
+        return index[key]
+    faces, fuv = [], []
+    for panel in (0, 1):
+        for j in range(NV):
+            for i in range(NU):
+                c = ((i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1))
+                faces.append(tuple(vid(panel, a, b) for a, b in c)); fuv.append([(panel * PW + a * E, 1 - b * E / PL) for a, b in c])
+    ch = grid_object("chiton", verts, faces, fuv)
+    goals, pinned = {}, set()
+    # two pins a shoulder, front edge to back edge, 11 and 17 cm from the neck's centre (neck-shoulder and mid-shoulder)
+    neck_r = max(abs(p.x) for p in contour(W("neck_01").z + .03, 48, 0))
+    sh_x = abs(W("upperarm_l").x)
+    for side in (1, -1):
+        for c, x in ((.11, neck_r + .012), (.17, (neck_r + .012 + sh_x) / 2)):
+            p = surface_above(Vector((side * x, W("clavicle_l").y, W("clavicle_l").z)), Vector((0, 0, 1)), .12)
+            loc, nrm = nearest_body(p); g = loc + nrm * .006
+            for panel in (0, 1):
+                i = int(round((PW / 2 - side * c) / E)) if panel == 0 else int(round((PW / 2 + side * c) / E))
+                k = index[(panel, i, 0)]; goals[k] = g; pinned.add(k)
+    # the cord belt under the belly: that row gathered round him, every point held
+    ring = contour(belt_z, 720); L = perimeter(ring); n = 2 * NU; h = L / n; depth = math.sqrt(max(0, E * E - h * h))
+    cum_r = [0.0]
+    for i in range(1, len(ring) + 1): cum_r.append(cum_r[-1] + (ring[i % len(ring)] - ring[i - 1]).length)
+    def ring_pt(s_):
+        s_ %= L; i = int(np.searchsorted(cum_r, s_)); i = max(1, min(i, len(ring))); t = (s_ - cum_r[i - 1]) / (cum_r[i] - cum_r[i - 1] + 1e-9)
+        return ring[i - 1].lerp(ring[i % len(ring)], t)
+    s0 = cum_r[min(range(len(ring)), key=lambda i: (ring[i] - Vector((1, CY, belt_z))).length)]
+    for panel in (0, 1):
+        for i in range(NU + 1):
+            k = index.get((panel, i, BELT_ROW))
+            if k is None or k in goals: continue
+            m = panel * NU + i; p = ring_pt(s0 - m * h); out = (p - Vector((0, CY, belt_z))); out.z = 0; out.normalize()
+            goals[k] = p + out * (.003 + (depth if m % 2 else 0)); pinned.add(k)
+    log("chiton", len(verts), "verts; belt at", round(belt_z, 3), "round", round(L, 3), "pleat depth", round(depth, 3), "pins", len(pinned), "belt row", BELT_ROW)
+    wool_linen = {"settings": dict(quality=8, mass=.70, air_damping=1, tension_stiffness=20, compression_stiffness=20, shear_stiffness=12, bending_stiffness=1.5,
+                                   tension_damping=5, compression_damping=5, shear_damping=5, bending_damping=.5),
+                  "collision": dict(collision_quality=3, distance_min=.004, use_self_collision=True, self_distance_min=.004, self_friction=5, friction=6)}
+    pw = weights_from_body([goals[k] for k in sorted(goals)]); gw = dict(zip(sorted(goals), pw))
+    cloth_on(ch, pinned, goals, wool_linen, [normalize(gw.get(i, {"spine_03": 1.0})) for i in range(len(verts))])
+    ch.modifiers.new("col", "COLLISION"); ch.collision.thickness_outer = .004; ch.collision.thickness_inner = .002; ch.collision.cloth_friction = 10
+
+    # The himation, 260 x 120, folded once along its length (as a man wore his mantle) and laid on him as it is worn:
+    # from corner A in front of the left knee, up over the left shoulder, down across the back to the right hip, round
+    # under the right arm, across the front of the hips, the end back over the left forearm. Held by three hidden
+    # tacks (left shoulder top, left shoulder front, left hip); everything else hangs and settles.
+    EH, HW, HL = .03, 1.20, 2.60
+    def out_dir(p):
+        d = Vector((p.x, p.y - CY, 0)); return d.normalized() if d.length > 1e-4 else Vector((0, -1, 0))
+    # (laid on the trunk, not the arms, which stand out to the sides in the rest pose)
+    vg = {g.index: g.name for g in body.vertex_groups}
+    armw = [sum(e.weight for e in v.groups if vg.get(e.group, "").startswith(("upperarm_", "lowerarm_", "hand_", "thumb_", "index_", "middle_", "ring_", "pinky_"))) for v in body.data.vertices]
+    dgv = bpy.context.evaluated_depsgraph_get(); bme = body.evaluated_get(dgv).data
+    TRUNK = BVHTree.FromPolygons([body.matrix_world @ v.co for v in bme.vertices], [tuple(p.vertices) for p in bme.polygons if all(armw[i] < .5 for i in p.vertices)])
+    def onto(p, n, off):
+        hit = TRUNK.ray_cast(p + n * .35, -n, .7); q = hit[0] if hit[0] is not None else p
+        return q + n * off
+    fr = lambda x, z: onto(Vector((x, CY, z)), Vector((0, -1, 0)), 0); bk = lambda x, z: onto(Vector((x, CY, z)), Vector((0, 1, 0)), 0)
+    sd = lambda sx, z: onto(Vector((0, CY, z)), Vector((sx, 0, 0)), 0)
+    top = lambda x: BODY_BVH.ray_cast(Vector((x, W("clavicle_l").y, W("head").z + .3)), Vector((0, 0, -1)), 1.0)[0]
+    fa = W("lowerarm_l").lerp(W("hand_l"), .45)
+    # (the round of the hips taken low, across the tops of the thighs, under the belly and the belt: a first try laid it
+    # round the belly, and the wool heaped up there over the cord)
+    lo = belt_z - .13
+    ctrl = [fr(.10, .52), fr(.11, .95), fr(.12, 1.22), top(.15), bk(.12, 1.22), bk(-.04, 1.0), bk(-.16, lo + .05), sd(-1, lo), fr(-.13, lo), fr(.08, lo),
+            sd(1, lo + .02), fa + Vector((0, 0, .06))]
+    dl = [0.0]
+    for a, b in zip(ctrl[:-1], ctrl[1:]): dl.append(dl[-1] + (b - a).length)
+    hang = HL - dl[-1]
+    if hang > 0: ctrl.append(fa + Vector((.06, 0, .06 - hang))); dl.append(HL)
+    log("himation path", round(dl[-2], 3), "m on him,", round(max(0, hang), 3), "m hanging from the forearm")
+    def path(s_):
+        s_ = min(max(s_, 0), dl[-1] - 1e-6); i = max(1, int(np.searchsorted(dl, s_))); t = (s_ - dl[i - 1]) / (dl[i] - dl[i - 1] + 1e-9)
+        return ctrl[i - 1].lerp(ctrl[i], t), (ctrl[i] - ctrl[i - 1]).normalized()
+    NX = int(round(HW / EH)); NL = int(round(HL / EH)); FOLDC = NX // 2
+    hv, huv, hf, hinfo = [], [], [], []
+    for j in range(NL + 1):
+        c, T = path(j * EH); n = out_dir(c)
+        if j * EH > dl[-2] if hang > 0 else False: n = Vector((1, 0, 0))  # (the end hanging from the forearm)
+        B = T.cross(n).normalized()
+        for i in range(NX + 1):
+            layer = 0 if i <= FOLDC else 1; w = (i * EH - HW / 4) if layer == 0 else (HW / 4 - (i - FOLDC) * EH)
+            # (gathered where it crosses the shoulder and the back: drawn in across its width in folds, every edge
+            # still the cloth's own length, so it lies as a bunched mantle rather than a board)
+            sj = j * EH; f = 1 - .45 * ss(dl[1], dl[2] + .02, sj) * (1 - ss(dl[4] - .02, dl[5], sj))  # (gathered at the shoulder; round the hips it lies open, or it sets in horizontal tiers)
+            depth = EH * math.sqrt(max(0, 1 - f * f)) * (i % 2)
+            q = c + B * (w * f); nn = out_dir(q) if sj <= dl[-2] else n
+            p = onto(q, nn, .045 + .014 * layer + depth) if sj <= dl[-2] else q + nn * (.03 + .014 * layer)
+            hv.append(tuple(p)); huv.append((i * EH, j * EH)); hinfo.append((j * EH, w, layer))
+    for j in range(NL):
+        for i in range(NX): hf.append((j * (NX + 1) + i, j * (NX + 1) + i + 1, (j + 1) * (NX + 1) + i + 1, (j + 1) * (NX + 1) + i))
+    hm = grid_object("himation", hv, hf, huv)
+    hgoals, hpinned = {}, set()
+    for s_ in (dl[2], dl[3], dl[10]):  # left shoulder front, left shoulder top, left hip
+        for k, (sj, w, layer) in enumerate(hinfo):
+            if abs(sj - s_) < EH * .6 and abs(w) < EH * 1.6: hgoals[k] = Vector(hv[k]); hpinned.add(k)
+    log("himation", len(hv), "verts, tacks", len(hpinned))
+    wool = {"settings": dict(quality=8, mass=.95, air_damping=1, tension_stiffness=25, compression_stiffness=25, shear_stiffness=15, bending_stiffness=3.0,
+                             tension_damping=5, compression_damping=5, shear_damping=5, bending_damping=.5),
+            "collision": dict(collision_quality=3, distance_min=.005, use_self_collision=True, self_distance_min=.005, self_friction=8, friction=10)}
+    hwts = weights_from_body([Vector(p) for p in hv])
+    cloth_on(hm, hpinned, hgoals, wool, [normalize(w) for w in hwts], start=32)  # (as soon as the chiton is in: heavy wool needs the time to settle)
+    return {"chiton": ch, "himation": hm, "belt_z": belt_z, "belly": belly[0]}
+
 def preview(objs, tag, frame):
     sc.frame_set(frame)
     sc.render.engine = "BLENDER_WORKBENCH"; sc.display.shading.light = "STUDIO"; sc.display.shading.color_type = "OBJECT"
@@ -511,17 +643,18 @@ def preview(objs, tag, frame):
     if cam.name not in sc.collection.objects: sc.collection.objects.link(cam)
     sc.camera = cam; cam.data.lens = 50
     body.color = (.85, .7, .62, 1)
-    for o in objs: o.color = (.95, .9, .78, 1) if "chiton" in o.name else (.95, .65, .2, 1)
+    for o in objs: o.color = (.95, .9, .78, 1) if "chiton" in o.name else (.25, .22, .2, 1) if "himation" in o.name else (.95, .65, .2, 1)
     for t, pos in (("front", (0, -4.2, .9)), ("side", (4.2, 0, .9)), ("back", (0, 4.2, .9))):
         cam.location = pos; d = Vector((0, 0, .85)) - Vector(pos); cam.rotation_euler = d.to_track_quat("-Z", "Y").to_euler()
         sc.render.filepath = "%s_%s_%s.png" % (PREVIEW, tag, t); bpy.ops.render.render(write_still=True)
 
-G = {"thea": thea}[WHO]()
-cloths = [G["chiton"], G["veil"]] if WHO == "thea" else []
+G = {"thea": thea, "mikon": mikon}[WHO]()
+cloths = [G["chiton"], G["veil"]] if WHO == "thea" else [G["chiton"], G["himation"]]
 if DRY:
     if PREVIEW:
         sc.frame_set(F_PLACE)
         for o in cloths: o.modifiers["cloth"].show_viewport = False; o.modifiers["cloth"].show_render = False
+        if os.environ.get("DRY_OUTER"): cloths[0].hide_render = True  # (to see the outer layer's start)
         preview(cloths, "dry", F_PLACE)
     log("dry run done"); sys.exit(0)
 
