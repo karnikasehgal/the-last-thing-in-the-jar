@@ -23,7 +23,7 @@ from mathutils import Vector, Matrix, Quaternion
 from mathutils.bvhtree import BVHTree
 from mathutils.kdtree import KDTree
 
-argv = sys.argv[sys.argv.index("--") + 1:]
+argv = [a for a in sys.argv[sys.argv.index("--") + 1:] if not a.startswith("stand=")]
 DRY = "--dry" in argv; argv = [a for a in argv if a != "--dry"]
 # --reuse name=file.pc2: a garment already baked (its every frame, written by an earlier run) is played back from the
 # file as a collider instead of being simulated again
@@ -67,31 +67,42 @@ for s, S in (("l", "L"), ("r", "R")):
 CONV = Matrix(((1, 0, 0, 0), (0, 0, -1, 0), (0, 1, 0, 0), (0, 0, 0, 1)))  # three (x, y up, z front) -> Blender (x, -z, y)
 SITKEY = next(k for k in pose["poses"] if k.startswith("sittable")) if any(k.startswith("sittable") for k in pose["poses"]) else next(iter(pose["poses"]))
 def m4(a): return Matrix([a[0:4], a[4:8], a[8:12], a[12:16]]).transposed()  # (three stores matrices column by column)
-DELTA = {}
-for tn, rest in pose["rest"].items():
-    bn = MH.get(tn, tn)
-    if bn not in arm.data.bones: continue
-    DELTA[bn] = CONV @ (m4(pose["poses"][SITKEY][tn]) @ m4(rest).inverted()) @ CONV.inverted()
+# The standing garment settles with the body as the game most often shows it standing (its idle, arms down), not in
+# the rest pose with the arms out: a sleeve that settled hanging under an arm held out stood off like a cape once the
+# arm came down. --stand <clip:t> names that pose (from the same file); without it the rest pose is used.
+STANDKEY = next((a.split("=", 1)[1] for a in sys.argv if a.startswith("stand=")), None)
+def deltas(key):
+    D = {}
+    for tn, rest in pose["rest"].items():
+        bn = MH.get(tn, tn)
+        if bn in arm.data.bones: D[bn] = CONV @ (m4(pose["poses"][key][tn]) @ m4(rest).inverted()) @ CONV.inverted()
+    return D
+DELTA = deltas(SITKEY); STAND = deltas(STANDKEY) if STANDKEY else {}
 for pb in arm.pose.bones: pb.rotation_mode = "QUATERNION"
 def order(b): return [b] + [x for c in b.children for x in order(c)]
 BONES = [x for r in arm.data.bones if r.parent is None for x in order(r)]
-def set_pose(t):
-    # t = 0 rest, 1 seated: each bone's change slerped to t (parents first, so each child is set in its parent's new frame)
+def set_pose(t, A=None, B=None):
+    # from pose A (None: rest) to pose B (None: seated) by t: each bone's change slerped (parents first, so each child is
+    # set in its parent's new frame)
+    B = DELTA if B is None else B
     for b in BONES:
         pb = arm.pose.bones[b.name]
-        if b.name not in DELTA: continue
-        D = DELTA[b.name]; loc, rot, _ = D.decompose()
-        Dt = Matrix.Translation(loc * t) @ Quaternion().slerp(rot, t).to_matrix().to_4x4()
+        if b.name not in B: continue
+        la, ra, _ = (A[b.name] if A and b.name in A else Matrix.Identity(4)).decompose(); lb, rb, _ = B[b.name].decompose()
+        Dt = Matrix.Translation(la.lerp(lb, t)) @ ra.slerp(rb, t).to_matrix().to_4x4()
         pb.matrix = arm.matrix_world.inverted() @ Dt @ arm.matrix_world @ b.matrix_local
         bpy.context.view_layer.update()
 set_pose(0)
 arm.animation_data_create(); arm.animation_data.action = bpy.data.actions.new("sit")
-def key_pose(frame, t):
-    set_pose(t)
+def key_pose(frame, t, A=None, B=None):
+    set_pose(t, A, B)
     for pb in arm.pose.bones:
         pb.keyframe_insert("location", frame=frame); pb.keyframe_insert("rotation_quaternion", frame=frame)
-for k in range(7): key_pose(F_SIT0 + (F_SIT1 - F_SIT0) * k / 6, ss(0, 1, k / 6))  # (eased in and out)
+for k in range(7): key_pose(F_SIT0 + (F_SIT1 - F_SIT0) * k / 6, ss(0, 1, k / 6), STAND or None)  # (eased in and out)
 key_pose(1, 0)
+if STAND:  # (the arms brought down once the pins are on: frames 34 to 64)
+    for k in range(7): key_pose(34 + 30 * k / 6, ss(0, 1, k / 6), None, STAND)
+    log("standing pose", STANDKEY)
 sc.frame_set(1)
 log("pose", SITKEY, "pelvis seated", tuple(round(x, 3) for x in (CONV @ m4(pose["poses"][SITKEY]["Bip01_Pelvis"]) @ CONV.inverted()).translation))
 
@@ -300,7 +311,9 @@ def thea():
     shoulder_pt = surface_above(W("upperarm_l"), Vector((0, 0, 1)), .1).z
     log("landmarks: bust point", round(apex[0], 3), "under the bust", round(belt_z, 3), "shoulder top", round(SHOULDER_TOP, 3))
     E = .025                                   # cloth edge length (m): fine enough for the silk's folds, within the budget
-    PW, PL = 1.05, 1.50                        # each panel 105 x 150 cm
+    # each panel 120 x 150 cm: the sheet's 105, cut 15 cm wider so the open sleeves are long enough to hang to the forearm
+    # as the approved image shows them (at 105 they made short swags that crumpled on the shoulder)
+    PW, PL = 1.20, 1.50
     NU = int(round(PW / E)); NV = int(round(PL / E))
     BELT_ROW = int(round((shoulder_pt - belt_z + .13) / E))  # the shoulder to the belt on her (16 cm on the sheet), plus 13 cm to blouse
     ARMHOLE = int(round(.22 / E))              # side seams open 22 cm from the top
@@ -334,12 +347,23 @@ def thea():
             u = (PW / 2 - i * E) if panel == 0 else (-PW / 2 + i * E)  # cloth x, metres from the panel's centre (+ is her left)
             uvs.append((panel * PW + i * E, 1 - j * E / PL))
         return index[key]
+    # the neckline cut into the panels before sewing: a deep V in front, to between the breasts, and deeper behind,
+    # to the belt, so the back is bare between the crossed straps (as the approved sheet shows it)
+    VD = {0: z_top - (apex[0] + .035), 1: z_top - (belt_z + .035)}
+    def in_v(panel, i, j):
+        u = abs((i + .5) * E - PW / 2); return (j + .5) * E < VD[panel] * (1 - u / .14)
     faces, fuv = [], []
     for panel in (0, 1):
         for j in range(NV):
             for i in range(NU):
+                if in_v(panel, i, j): continue
                 c = ((i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1))
                 faces.append(tuple(vid(panel, a, b) for a, b in c)); fuv.append([(panel * PW + a * E, 1 - b * E / PL) for a, b in c])
+    used = sorted({v for f in faces for v in f}); remap = {o: n for n, o in enumerate(used)}
+    verts = [verts[o] for o in used]; faces = [tuple(remap[v] for v in f) for f in faces]
+    for k in list(index):
+        if index[k] in remap: index[k] = remap[index[k]]
+        else: del index[k]
     ch = grid_object("chiton", verts, faces, fuv)
     # the pins along the top edge, front to back: 14, 22, 30, 38, 46 cm from the neck's centre on each side, at the
     # neck edge, mid-shoulder, shoulder point, upper arm and above the elbow; the cloth between them hangs in swags
@@ -373,20 +397,13 @@ def thea():
             for panel in (0, 1):
                 i = int(round((PW / 2 - side * c) / E)) if panel == 0 else int(round((PW / 2 + side * c) / E))
                 k = index[(panel, i, 0)]; goals[k] = g; pinned.add(k)
-    # the neckline drawn into a V, front and back: the middle of each panel's top edge tacked down to the breastbone
-    # (and the spine), as low as the 28 cm between the neck pins reaches with a centimetre to spare
-    necks = [on_guide(surf, along, d0) for side, surf, along, d0 in guide]
-    for panel, probe in ((0, lambda z: BODY_BVH.ray_cast(Vector((0, CY - .4, z)), Vector((0, 1, 0)), .8)[0]),
-                         (1, lambda z: BODY_BVH.ray_cast(Vector((0, CY + .4, z)), Vector((0, -1, 0)), .8)[0])):
-        z = max(n_.z for n_ in necks); best = None
-        while z > belt_z + .05:
-            q = probe(z)
-            if q is not None and max((q - n_).length for n_ in necks) <= .13: best = q
-            elif best is not None: break
-            z -= .004
-        if best is not None:
-            loc, nrm = nearest_body(best); k = index[(panel, NU // 2, 0)]; goals[k] = loc + nrm * .006; pinned.add(k)
-            log("neckline", "front" if panel == 0 else "back", "tacked at", round(best.z, 3))
+    # the bottom of each V caught to her: in front between the breasts, behind on the spine just above the belt
+    for panel, z, d in ((0, apex[0] + .035, Vector((0, 1, 0))), (1, belt_z + .035, Vector((0, -1, 0)))):
+        q = BODY_BVH.ray_cast(Vector((0, CY, z)) - d * .4, d, .8)[0]
+        k = index.get((panel, NU // 2, int(round(VD[panel] / E))))
+        if q is not None and k is not None:
+            loc, nrm = nearest_body(q); goals[k] = loc + nrm * .005; pinned.add(k)
+            log("neckline", "front" if panel == 0 else "back", "V to", round(z, 3))
     # the belt under the bust: that row of cloth gathered round the body, in pleats as deep as the 210 cm must fold
     # to go round it, every point held
     ring = contour(belt_z, 720)
@@ -451,7 +468,7 @@ def thea():
 
     # the veil: 120 x 270 cm, its first 70 cm (the part drawn over her face in the procession) folded back over the
     # crown; held at the crown and at both temples, everything else falls over the head and down the back to a train
-    EV = .03; VW, VL, FOLD = 1.20, 2.70, .70
+    EV = .03; VW, VL, FOLD = 1.40, 2.90, .70  # (the sheet's 120 x 270, made fuller and longer to pool in a train as the approved image does)
     head = W("head"); top = max(p.z for p in (hair.matrix_world @ v.co for v in hair.data.vertices)) if hair else head.z + .12
     hp = [hair.matrix_world @ v.co for v in hair.data.vertices]
     crown_pt = max(hp, key=lambda p: p.z)
@@ -497,10 +514,10 @@ def thea():
         out = Vector((tp.x - head.x, 0, 0)).normalized()
         vgoals[k] = tp + out * .006; vpinned.add(k)
     log("veil", len(vverts), "verts; fold at y", round(y_f, 3), "crown z", round(top, 3), "pins", len(vpinned))
-    organza = {"settings": dict(quality=8, mass=.10, air_damping=3, tension_stiffness=10, compression_stiffness=10, shear_stiffness=6, bending_stiffness=.3,
+    organza = {"settings": dict(quality=8, mass=.10, air_damping=3, tension_stiffness=10, compression_stiffness=10, shear_stiffness=6, bending_stiffness=.06,  # (softer than the sheet's .3: it stood in boxy planes)
                                 tension_damping=5, compression_damping=5, shear_damping=5, bending_damping=.5),
                "collision": dict(collision_quality=3, distance_min=.004, use_self_collision=True, self_distance_min=.003, self_friction=2, friction=3)}
-    cloth_on(ve, vpinned, vgoals, organza, [{"head": 1.0}] * len(vverts), start=F_VEIL)
+    cloth_on(ve, vpinned, vgoals, organza, [{"head": 1.0}] * len(vverts), start=31)  # (as soon as the gown is in: more time to settle)
     return {"chiton": ch, "veil": ve, "belt_z": belt_z, "apex": apex[0]}
 
 
@@ -533,12 +550,23 @@ def mikon():
             a = -s_ / R
             index[key] = len(verts); verts.append((R * math.cos(a), CY + R * math.sin(a), z_top - j * E))
         return index[key]
+    # the neckline cut into the panels before sewing: a deep V in front, to between the breasts, and deeper behind,
+    # to the belt, so the back is bare between the crossed straps (as the approved sheet shows it)
+    VD = {0: z_top - (apex[0] + .035), 1: z_top - (belt_z + .035)}
+    def in_v(panel, i, j):
+        u = abs((i + .5) * E - PW / 2); return (j + .5) * E < VD[panel] * (1 - u / .14)
     faces, fuv = [], []
     for panel in (0, 1):
         for j in range(NV):
             for i in range(NU):
+                if in_v(panel, i, j): continue
                 c = ((i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1))
                 faces.append(tuple(vid(panel, a, b) for a, b in c)); fuv.append([(panel * PW + a * E, 1 - b * E / PL) for a, b in c])
+    used = sorted({v for f in faces for v in f}); remap = {o: n for n, o in enumerate(used)}
+    verts = [verts[o] for o in used]; faces = [tuple(remap[v] for v in f) for f in faces]
+    for k in list(index):
+        if index[k] in remap: index[k] = remap[index[k]]
+        else: del index[k]
     ch = grid_object("chiton", verts, faces, fuv)
     goals, pinned = {}, set()
     # two pins a shoulder, front edge to back edge, 11 and 17 cm from the neck's centre (neck-shoulder and mid-shoulder)
@@ -704,5 +732,6 @@ for o in cloths + [body_col, hair_col, floor]:
     if o: bpy.data.objects.remove(o)
 for k, v in G.items():
     if isinstance(v, (int, float)): sc["sew_" + k] = v
+sc["sew_standpose"] = 1 if STAND else 0
 bpy.ops.wm.save_as_mainfile(filepath=OUT)
 log("saved", OUT)

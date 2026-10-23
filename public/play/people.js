@@ -794,18 +794,28 @@ function sheetMaterials() {
   if (SHEET.silk) return SHEET;
   // Thea's ivory silk charmeuse: a wide sliding highlight (sheen), warm in the shadows; the saffron-gold band at the
   // neck edge and the hem
-  SHEET.silk = new THREE.MeshPhysicalMaterial({name: "silk", color: 0xffffff, map: bandTex("#e9dfc8", [[.988, .998, "#d49a3a"], [.006, .016, "#d49a3a"]]),
-    roughness: .34, sheen: 1, sheenRoughness: .32, sheenColor: new THREE.Color(0xf6e6c4), clearcoat: .18, clearcoatRoughness: .45,
-    normalMap: bodicePleats(.86, .76), normalScale: new THREE.Vector2(.35, .35), side: THREE.DoubleSide});
+  // (the band follows every cut edge: its texture is read in the garment's second texture space, the distance from the
+  // nearest edge, 0 to 20 cm; a woven gold border 2 cm wide with a fine dark line inside it)
+  const edge = bandTex("#e9dfc8", [[0, .1, "#d49a3a"], [.1, .115, "#7a5222"]], 512); edge.channel = 1; edge.wrapS = edge.wrapT = THREE.ClampToEdgeWrapping;
+  SHEET.silk = new THREE.MeshPhysicalMaterial({name: "silk", color: 0xffffff, map: edge,
+    roughness: .26, metalness: .05, sheen: 1, sheenRoughness: .22, sheenColor: new THREE.Color(0xfff1d6), clearcoat: .08, clearcoatRoughness: .3,
+    specularIntensity: .7, specularColor: new THREE.Color(0xfff3e0), normalMap: bodicePleats(.86, .76), normalScale: new THREE.Vector2(.3, .3), side: THREE.DoubleSide});
   // the saffron organza veil: sheer, gold where single, deep saffron where it folds double (blended, so layers add up),
   // its rolled edge in gold thread
-  const c = document.createElement("canvas"); c.width = 256; c.height = 512; const g = c.getContext("2d");
-  g.fillStyle = "rgba(212,154,58,.36)"; g.fillRect(0, 0, 256, 512);
-  for (let i = 0; i < 2600; i++) { g.fillStyle = `rgba(122,82,34,${.05 + Math.random() * .08})`; g.fillRect(Math.random() * 256, Math.random() * 512, 1, 2 + Math.random() * 5); } // (the weave's slubs)
-  g.strokeStyle = "rgba(201,162,74,.95)"; g.lineWidth = 3; g.strokeRect(1, 1, 254, 510);
-  const vt = new THREE.CanvasTexture(c); vt.colorSpace = THREE.SRGBColorSpace; vt.repeat.set(1 / 1.2, 1); vt.anisotropy = 4;
-  SHEET.veil = new THREE.MeshPhysicalMaterial({name: "organza", color: 0xffffff, map: vt, transparent: true, depthWrite: false, side: THREE.DoubleSide,
-    roughness: .42, sheen: .8, sheenRoughness: .4, sheenColor: new THREE.Color(0xffd890)});
+  // a gold mist: about a fifth opaque where it lies single (layers add up to a richer saffron in the folds), a sparse
+  // embroidery of tiny gold sprigs, and an edge that fades out over its last few centimetres, finished with a fine gold
+  // thread, instead of a hard border
+  const c = document.createElement("canvas"); c.width = 256; c.height = 256; const g = c.getContext("2d"), rv = (a => () => (a = (a * 9301 + 49297) % 233280) / 233280)(3);
+  g.fillStyle = "rgba(214,160,70,.2)"; g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 1800; i++) { g.fillStyle = `rgba(150,100,40,${.03 + rv() * .05})`; g.fillRect(rv() * 256, rv() * 256, 1, 2 + rv() * 4); } // (the weave's slubs)
+  g.fillStyle = "rgba(226,186,96,.55)";
+  for (let i = 0; i < 26; i++) { const x = rv() * 256, y = rv() * 256; for (let k = 0; k < 5; k++) { g.beginPath(); g.ellipse(x + Math.cos(k * 1.26) * 3, y + Math.sin(k * 1.26) * 3, 1.1, 2.4, k * 1.26, 0, 7); g.fill(); } }
+  const vt = new THREE.CanvasTexture(c); vt.colorSpace = THREE.SRGBColorSpace; vt.wrapS = vt.wrapT = THREE.RepeatWrapping; vt.repeat.set(3, 3); vt.anisotropy = 4;
+  const fade = document.createElement("canvas"); fade.width = 4; fade.height = 256; const fg = fade.getContext("2d"), gr = fg.createLinearGradient(0, 256, 0, 0);
+  gr.addColorStop(0, "#fff"); gr.addColorStop(.012, "#fff"); gr.addColorStop(.02, "#555"); gr.addColorStop(.18, "#fff"); gr.addColorStop(1, "#fff"); fg.fillStyle = gr; fg.fillRect(0, 0, 4, 256);
+  const ft = new THREE.CanvasTexture(fade); ft.channel = 1; ft.wrapS = ft.wrapT = THREE.ClampToEdgeWrapping; /* (alpha by the distance from the edge: the thread, a sheer margin, then the cloth) */
+  SHEET.veil = new THREE.MeshPhysicalMaterial({name: "organza", color: 0xffffff, map: vt, alphaMap: ft, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    roughness: .5, sheen: 1, sheenRoughness: .35, sheenColor: new THREE.Color(0xffc860), specularIntensity: .4});
   // the gauntlets: ivory silk tulle, a gold myrtle vine embroidered on it, denser toward the wrist (v 0: the knuckles)
   const t = document.createElement("canvas"); t.width = 256; t.height = 512; const q = t.getContext("2d"), rnd = (a => () => (a = (a * 9301 + 49297) % 233280) / 233280)(11);
   q.fillStyle = "rgba(216,210,196,.2)"; q.fillRect(0, 0, 256, 512);
@@ -849,24 +859,26 @@ function coverMask(person, parts) {
           const k = `${x},${y},${z}`; let l = grid.get(k); if (!l) grid.set(k, l = []); l.push(id); } } }
     return {T, grid}; };
   const ray = new THREE.Ray(), hit = new THREE.Vector3();
-  const meets = ({T, grid}, p, n) => { const seen = new Set();
-    for (let d = 0; d <= REACH; d += .015) { const q = p.clone().addScaledVector(n, d), l = grid.get(key(q.x, q.y, q.z)); if (!l) continue;
+  const meets = ({T, grid}, p, n, reach = REACH) => { const seen = new Set();
+    for (let d = 0; d <= reach; d += .015) { const q = p.clone().addScaledVector(n, d), l = grid.get(key(q.x, q.y, q.z)); if (!l) continue;
       for (const id of l) { if (seen.has(id)) continue; seen.add(id); const [a, b, c] = T[id]; ray.set(p, n);
-        if (ray.intersectTriangle(a, b, c, false, hit) && hit.distanceTo(p) < REACH) return true; } }
+        if (ray.intersectTriangle(a, b, c, false, hit) && hit.distanceTo(p) < reach) return true; } }
     return false; };
   const sets = [tris(person.coverBy.stand), tris(person.coverBy.sit.length ? person.coverBy.sit : person.coverBy.stand)];
   const nm = new THREE.Matrix3();
   for (const o of parts) {
     const g = o.geometry; if (g.attributes.aCover) continue;
     const n = g.attributes.position.count, C = new Float32Array(n * 2), N = g.attributes.normal, si = g.attributes.skinIndex, sw = g.attributes.skinWeight;
-    const armB = o.skeleton.bones.map(b => /UpperArm|Forearm|Hand|Finger|^DEF-(Thumb|Index|Middle|Ring|Pinky)\d|Head|Neck/.test(b.name)); // (and never the face or neck)
+    const armB = o.skeleton.bones.map(b => /Forearm|Hand|Finger|^DEF-(Thumb|Index|Middle|Ring|Pinky)\d|Head|Neck/.test(b.name)); // (never the forearms, hands, face or neck)
+    const upB = o.skeleton.bones.map(b => /UpperArm/.test(b.name)); // (an upper arm: only where a sleeve lies close over it)
     const legB = o.skeleton.bones.map(b => /Pelvis|Thigh|Calf|Foot|Toe/.test(b.name));
     nm.getNormalMatrix(o.matrixWorld); const p = new THREE.Vector3(), nn = new THREE.Vector3();
     for (let i = 0; i < n; i++) {
       let aw = 0; for (let c = 0; c < 4; c++) if (armB[comp(si, i, c)]) aw += comp(sw, i, c);
       if (aw > .2) continue;
+      let uw = 0; for (let c = 0; c < 4; c++) if (upB[comp(si, i, c)]) uw += comp(sw, i, c);
       o.getVertexPosition(i, p); p.applyMatrix4(o.matrixWorld); nn.fromBufferAttribute(N, i).applyMatrix3(nm).normalize();
-      for (let k = 0; k < 2; k++) C[i * 2 + k] = meets(sets[k], p, nn) ? 1 : 0;
+      for (let k = 0; k < 2; k++) C[i * 2 + k] = meets(sets[k], p, nn, uw > .3 ? .035 : REACH) ? 1 : 0;
       // a skirt to the floor covers the legs whole, standing (a ray from inside a thigh can graze past the cloth)
       if (person.coverBy.legs) { let lw = 0; for (let c = 0; c < 4; c++) if (legB[comp(si, i, c)]) lw += comp(sw, i, c); if (lw > .5 && p.y > person.coverBy.legs[0] && p.y < person.coverBy.legs[1]) C[i * 2] = 1; }
     }

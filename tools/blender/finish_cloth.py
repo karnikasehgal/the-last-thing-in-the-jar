@@ -118,9 +118,9 @@ def bind(o, src, bvh, rule, smooth_it=4, stick=None):
         Wt = new
     Wt = [normalize(d) for d in Wt]
     set_weights(o, Wt); return Wt
-def unpose(o, Wt):
-    # inverse skinning: each vertex carried from the seated pose back to rest through its own weights
-    sc.frame_set(F_SIT); bpy.context.view_layer.update()
+def unpose(o, Wt, frame=None):
+    # inverse skinning: each vertex carried from the seated (or standing) pose back to rest through its own weights
+    sc.frame_set(frame or F_SIT); bpy.context.view_layer.update()
     S = {pb.name: arm.matrix_world @ pb.matrix @ arm.data.bones[pb.name].matrix_local.inverted() @ arm.matrix_world.inverted() for pb in arm.pose.bones}
     for v, d in zip(o.data.vertices, Wt):
         M = Matrix(((0, 0, 0, 0),) * 4)
@@ -241,6 +241,25 @@ def relax(o, idx, bvh, it=4, k=.5):
             loc, nrm, fi, d = bvh.find_nearest(V[i].co)
             if loc is not None and d < .06 and (V[i].co - loc).dot(nrm) < .004: V[i].co = loc + nrm * .004
 
+def edge_band(o, name="band"):
+    # a second texture space: how far each point is from the cloth's nearest cut edge (hem, neckline, sleeve), in
+    # metres along the cloth, so the woven gold band follows every edge at its true width
+    import heapq
+    bm = bmesh.new(); bm.from_mesh(o.data); bm.verts.ensure_lookup_table()
+    D = [9.0] * len(bm.verts); q = []
+    for v in bm.verts:
+        if v.is_boundary: D[v.index] = 0.0; q.append((0.0, v.index))
+    heapq.heapify(q)
+    while q:
+        d, i = heapq.heappop(q)
+        if d > D[i] or d > .2: continue
+        for e in bm.verts[i].link_edges:
+            j = e.other_vert(bm.verts[i]).index; nd = d + e.calc_length()
+            if nd < D[j]: D[j] = nd; heapq.heappush(q, (nd, j))
+    uv = bm.loops.layers.uv.get(name) or bm.loops.layers.uv.new(name)
+    for f in bm.faces:
+        for l in f.loops: l[uv].uv = (.5, 1 - min(D[l.vert.index], .2) / .2)  # (the glTF export flips v: in the game, 0 is the edge)
+    bm.to_mesh(o.data); bm.free()
 SEATED_CLIPS = ("sittable",)  # the seated clips whose arms the seated drape makes room for (Thea sits only at the wedding table)
 def arm_radii():
     # the arm's thickness round each bone, from the skin (the 80th percentile of the distance from the bone's line)
@@ -257,6 +276,26 @@ def thea():
     belt_z, apex = sc["sew_belt_z"], sc["sew_apex"]
     ch_st, ch_si, ve_st, ve_si = (bpy.data.objects[n] for n in ("chiton_stand", "chiton_sit", "veil_stand", "veil_sit"))
     pelvis_z = W("pelvis").z; neck_z = W("neck_01").z; head_z = W("head").z
+    if sc.get("sew_standpose"):
+        # settled with the arms down (the idle pose): carried back to the rest pose through weights taken in that pose,
+        # the sleeves on the arm bones by where they lie along the arm, the rest from the skin without the arms below the belt
+        ID, ID_BVH = posed_body(F_STAND); sc.frame_set(F_STAND); bpy.context.view_layer.update()
+        PB = lambda n: (arm.matrix_world @ arm.pose.bones[n].head).copy()
+        segs = {s_: (PB("upperarm_" + s_), PB("lowerarm_" + s_)) for s_ in "lr"}
+        bz = PB("pelvis").z + belt_z - pelvis_z; sc.frame_set(1)
+        def pre(p, acc, d):
+            for s_, (a_, b_) in segs.items():
+                ab = b_ - a_; t = (p - a_).dot(ab) / ab.length_squared
+                if p.z > bz - .02 and -.05 < t < 1.2 and seg_dist(p, a_, b_) < .11 and seg_dist(p, a_, b_) < min(seg_dist(p, *segs["r" if s_ == "l" else "l"]), 9):
+                    if d > .02 or any(k.startswith(("upperarm_", "lowerarm_")) for k in acc):
+                        wf = ss(.85, 1.15, t); wc = ss(.2, -.05, t) * .6
+                        return {"upperarm_" + s_: (1 - wf) * (1 - wc), "lowerarm_" + s_: wf * (1 - wc), "clavicle_" + s_: wc}
+            acc = {k: x for k, x in acc.items() if not k.startswith(ARMS)}
+            return acc or None
+        for o in (ch_st, ve_st):
+            Wp = bind(o, ID, ID_BVH, pre, smooth_it=2); unpose(o, Wp, F_STAND)
+        bpy.data.objects.remove(ID)
+        log("standing garments carried from the idle pose to rest")
     CY = W("spine_02").y
     horiz = lambda p: Vector((p.x, p.y - CY, 0)).normalized() if abs(p.x) + abs(p.y - CY) > 1e-4 else Vector((0, -1, 0))
     # the gold straps: from the belt in front, crossing at the breastbone, over each shoulder just outside the second pin,
@@ -319,6 +358,17 @@ def thea():
     sc.frame_set(F_SIT); bpy.context.view_layer.update()
     sit_belt = (arm.matrix_world @ arm.pose.bones["pelvis"].head).z + belt_z - pelvis_z  # (the belt, as high above the seated hips)
     sc.frame_set(1)
+    # The open sleeves: the cloth outside the shoulder joint, above the belt. They ride the arm (bound to its bones, see
+    # below), so they are never pushed about by it; the arms only push the skirt and the veil.
+    # (the sleeve is the cloth lying along the upper arm, within 7 cm of its bone; the side of the bodice under the
+    # armpit, just as far out but below the arm, stays with the trunk: bound to the arm it went into her ribs)
+    def sleeve_zone(segs, bz):
+        return lambda p: p.z > bz - .02 and any(seg_dist(p, a_, b_) < .07 and (p - a_).dot(b_ - a_) > -.01 for a_, b_ in segs)
+    zone_st = sleeve_zone([(W("upperarm_" + s_), W("lowerarm_" + s_)) for s_ in "lr"], belt_z)
+    sc.frame_set(F_SIT); bpy.context.view_layer.update()
+    zone_si = sleeve_zone([((arm.matrix_world @ arm.pose.bones["upperarm_" + s_].head).copy(), (arm.matrix_world @ arm.pose.bones["lowerarm_" + s_].head).copy()) for s_ in "lr"], sit_belt)
+    sc.frame_set(1)
+    for o in (ch_st, ch_si, ve_st, ve_si): edge_band(o)
     # the arms where the clips put them: out of the skirt and the veil (not the sleeves, which ride on them)
     if POSES:
         global CAP; CAP = arm_radii(); log("arm radii", [round(r, 3) for r in CAP])
@@ -332,7 +382,8 @@ def thea():
         RT, ST = trunk_bvh(REST), trunk_bvh(SIT)
         for o, caps, segs, bvh, tb in ((ch_st, st_caps, rest_segs, REST_BVH, RT), (ve_st, st_caps, rest_segs, REST_BVH, RT), (ch_si, si_caps, sit_segs, SIT_BVH, ST), (ve_si, si_caps, sit_segs, SIT_BVH, ST)):
             bz = sit_belt if o.name.endswith("_sit") else belt_z
-            n = keep_arms_out(o, caps, lambda p: p.z > bz and any(seg_dist(p, a, a.lerp(b, .8)) < .06 for a, b in segs), tb)  # (the sleeve: along the upper arm, above the belt)
+            zn = zone_si if o.name.endswith("_sit") else zone_st
+            n = keep_arms_out(o, caps, lambda p: zn(p) if o.name.startswith("chiton") else (p.z > bz and any(seg_dist(p, a, a.lerp(b, .8)) < .06 for a, b in segs)), tb)  # (the sleeves are not pushed)
             if n: relax(o, o["moved"], bvh)
             m = clear_of(o, bvh, .004); log(o.name, "moved out of the arms' way:", n, "then cleared", m)
     # the veil kept clear of the gown under it
@@ -350,31 +401,37 @@ def thea():
     # within budget: the gown and veil, standing (one of each is drawn at a time)
     thin(ch_st, budget * .58); thin(ch_si, budget * .58); thin(ve_st, budget * .34); thin(ve_si, budget * .34)
     for o, bvh in ((ch_st, REST_BVH), (ve_st, REST_BVH), (ch_si, SIT_BVH), (ve_si, SIT_BVH)): clear_of(o, bvh, .004)  # (thinning moves points a little)
+    # the bodice a little further off the skin than the rest: with the neckline open, the breast and ribs are drawn, and
+    # 4 mm of silk over them dipped inside as she breathes and talks
+    for v in ch_st.data.vertices:
+        if v.co.z < belt_z - .01: continue
+        loc, nrm, fi, d = REST_BVH.find_nearest(v.co)
+        if loc is not None and d < .03 and (v.co - loc).dot(nrm) < .008: v.co = loc + nrm * .008
     if POSES:  # (and once more out of the arms' way, on the thinned cloth)
         for o, caps, segs, bvh, tb in ((ch_st, st_caps, rest_segs, REST_BVH, RT), (ve_st, st_caps, rest_segs, REST_BVH, RT), (ch_si, si_caps, sit_segs, SIT_BVH, ST)):
-            bz = sit_belt if o.name.endswith("_sit") else belt_z
-            n = keep_arms_out(o, caps, lambda p: p.z > bz and any(seg_dist(p, a, a.lerp(b, .8)) < .06 for a, b in segs), tb)
+            bz = sit_belt if o.name.endswith("_sit") else belt_z; zn = zone_si if o.name.endswith("_sit") else zone_st
+            n = keep_arms_out(o, caps, lambda p: zn(p) if o.name.startswith("chiton") else (p.z > bz and any(seg_dist(p, a, a.lerp(b, .8)) < .06 for a, b in segs)), tb)
             if n: relax(o, o["moved"], bvh, it=2, k=.3)
             clear_of(o, bvh, .004); log(o.name, "after thinning, moved", n)
 
-    # the sleeves ride on the upper arms: there the skin's weights, arm and shoulder only, kept as they are
-    def sleeve_of(segs, bz):
-        def near(p): return p.z > bz and min(seg_dist(p, a, b) for a, b in segs) < .075
-        def rule(base):
-            def r(p, acc, d):
-                acc = base(p, acc, d)
-                if acc is None: return None
-                if near(p):
-                    a = {k: x for k, x in acc.items() if k.startswith(("upperarm_", "clavicle_"))}
-                    if sum(a.values()) > .15: return a
-                return acc
-            return r
-        return near, rule
-    up = lambda f: [(f("upperarm_" + s), f("lowerarm_" + s)) for s in "lr"]
-    near_st, rule_st = sleeve_of(up(W), belt_z)
+    # the sleeves ride on the arm: each point bound to the arm's own bones by where it lies along the arm (the upper arm,
+    # blending to the forearm past the elbow, and to the shoulder near the top), so it swings with the arm instead of
+    # being pushed out of its way
+    def sleeve_rule(base, zone, P):
+        sh_l, el_l, wr_l, sh_r, el_r, wr_r = P
+        def r(p, acc, d):
+            if not zone(p): return base(p, acc, d)
+            s_ = "l" if p.x > 0 else "r"; sh, el = (sh_l, el_l) if s_ == "l" else (sh_r, el_r)
+            ab = el - sh; t = (p - sh).dot(ab) / ab.length_squared
+            w_fore = ss(.85, 1.15, t); w_cl = ss(.25, -.05, t) * .6
+            return {"upperarm_" + s_: (1 - w_fore) * (1 - w_cl), "lowerarm_" + s_: w_fore * (1 - w_cl), "clavicle_" + s_: w_cl}
+        return r
+    PR = [W(n) for n in ("upperarm_l", "lowerarm_l", "hand_l", "upperarm_r", "lowerarm_r", "hand_r")]
     sc.frame_set(F_SIT); bpy.context.view_layer.update()
-    near_si, rule_si = sleeve_of([(a.copy(), b.copy()) for a, b in up(lambda n: arm.matrix_world @ arm.pose.bones[n].head)], sit_belt)
+    PS = [(arm.matrix_world @ arm.pose.bones[n].head).copy() for n in ("upperarm_l", "lowerarm_l", "hand_l", "upperarm_r", "lowerarm_r", "hand_r")]
     sc.frame_set(1)
+    rule_st = lambda base: sleeve_rule(base, zone_st, PR); rule_si = lambda base: sleeve_rule(base, zone_si, PS)
+    near_st, near_si = zone_st, zone_si
     Wst = bind(ch_st, REST, REST_BVH, rule_st(gown_rule), stick=near_st)
     bind(ve_st, REST, REST_BVH, veil_rule)
     Wsi = bind(ch_si, SIT, SIT_BVH, rule_si(gown_rule_sit), stick=near_si); unpose(ch_si, Wsi)

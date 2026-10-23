@@ -6,7 +6,7 @@
 # from MakeHuman's own expression units, carried over to the eyelashes and brows, named as the game's faces expect.
 # The body is then thinned where nobody looks closely (the trunk and legs, mostly under clothes), keeping the face and
 # hands at full detail, so body and clothes fit the 35k-triangle budget (docs/budgets.md).
-import bpy, sys, os
+import bpy, sys, os, math
 import numpy as np
 
 args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
@@ -31,7 +31,7 @@ def asset(*p): return os.path.join(DATA, *p)
 CAST = {
     # Thea: a young woman of about 23, petite, slim and shapely. The approved build, with its weak points fixed: the eyes
     # smaller and less wide open (a softer lid), a skin without the heavy eye makeup, a bust that is round, not conical.
-    "thea": dict(height=1.60, prefix="thea_",
+    "thea": dict(height=1.60, prefix="thea_", thin=.28,
         phenotype={"gender": 0.0, "age": 0.5, "muscle": 0.42, "weight": 0.38, "proportions": 1.0, "height": 0.35, "cupsize": 0.6, "firmness": 0.75,
                    "race": {"caucasian": 0.9, "asian": 0.05, "african": 0.05}},
         targets=[("measure-waist-circ-decr", .45), ("stomach-pregnant-decr", 1.0), ("hip-scale-horiz-incr", .12), ("measure-shoulder-dist-decr", .15),
@@ -46,7 +46,7 @@ CAST = {
             ("nipple-point-decr", 1.0), ("nipple-size-decr", .6), ("breast-point-decr", 1.0), ("breast-trans-down", .2), ("breast-dist-incr", .15),
             ("breast-volume-vert-down", .25)],
         skin="skins/toigo_light_skin_female_ginger/young_lightskinned_female_diffuse_ginger.png",
-        eyes="brownlight", eyebrows="eyebrow010", eyelashes="eyelashes02", hair="bob02",
+        eyes="brownlight", eyebrows="eyebrow010", eyelashes="eyelashes02", hair="bob02", hair_layer=.008,  # (bob01 was tried: its fringe hides half her face)
         hair_rgb=(.2, .065, .03), hair_gain=1.15, brow_rgb=(.16, .052, .024), lash_rgb=(.03, .015, .01)),
     # Mikon: a stocky, pear-shaped man of about 40, 1.68 m: short legs, a round belly, broad soft shoulders, big hands;
     # olive, weathered skin with two days of dark stubble; short black curls thinning on top; thick black brows.
@@ -127,6 +127,7 @@ for m in meshes:
     print("MESH", m.name, len(m.data.vertices), len(m.data.polygons), m.data.shape_keys and [k.name for k in m.data.shape_keys.key_blocks])
 
 hair = next(m for m in meshes if C["hair"] in m.name)
+eyes_z0 = sum((m.matrix_world @ v.co).z for m in meshes if "low-poly" in m.name for v in m.data.vertices) / max(1, sum(len(m.data.vertices) for m in meshes if "low-poly" in m.name))
 eyes = next(m for m in meshes if "low-poly" in m.name)
 if hair.data.shape_keys: hair.shape_key_clear()
 dg = bpy.context.evaluated_depsgraph_get(); bm_body = body.evaluated_get(dg)
@@ -134,7 +135,7 @@ bvh = BVHTree.FromObject(bm_body, dg)
 inv = hair.matrix_world.inverted()
 def ss(e0, e1, x): t = min(1.0, max(0.0, (x - e0) / (e1 - e0))); return t * t * (3 - 2 * t)
 
-if WHO == "thea":
+if C["hair"] == "bob02":  # (bob01's fringe sits clear of her eyes already; the sweep tore it)
     # The bob's long side fringe hangs over her right eye: sweep it aside to the temple, swinging each strand about the
     # parting (the lower, the further), then keep every strand just clear of the skin.
     ev = [eyes.matrix_world @ v.co for v in eyes.data.vertices]
@@ -163,6 +164,21 @@ for v in hair.data.vertices:  # clear of the skin by a few millimetres
     if hit[0] is None: continue
     loc, nrm = hit[0], hit[1]; gap = (p - loc).dot(nrm)
     if gap < .004: v.co = inv @ (p + nrm * (.004 - gap))
+
+# Volume: a second layer of the same strands lifted off the first and waved, so the bob has the soft, wavy depth of
+# the sheet's (one cap of cards read as a helmet). It shares the cap's texture, weights and alpha.
+if C.get("hair_layer"):
+    import bmesh
+    lay = hair.copy(); lay.data = hair.data.copy(); bpy.context.scene.collection.objects.link(lay)
+    bm = bmesh.new(); bm.from_mesh(lay.data); bm.normal_update(); hc = rig.matrix_world @ rig.data.bones["head"].head_local + mathutils.Vector((0, 0, .06))
+    for v in bm.verts:
+        p = lay.matrix_world @ v.co; d = p - hc; a = math.atan2(d.x, -d.y)
+        lift = C["hair_layer"] * (1 + .6 * math.sin(p.z * 95 + a * 5)) * ss(eyes_z0 - .02, eyes_z0 + .05, p.z) ** .5
+        odir = mathutils.Vector((d.x, d.y, max(0, d.z) * .6)).normalized()
+        v.co = lay.matrix_world.inverted() @ (p + odir * lift + mathutils.Vector((0, 0, -.004 * math.sin(a * 9))))
+    bm.to_mesh(lay.data); bm.free()
+    bpy.ops.object.select_all(action="DESELECT"); lay.select_set(True); hair.select_set(True); bpy.context.view_layer.objects.active = hair
+    bpy.ops.object.join()
 
 # ---------- textures ----------
 def image(path): return bpy.data.images.load(path, check_existing=True)
@@ -353,12 +369,13 @@ fingers = lambda g: sum(x for n, x in g.items() if n.startswith(FING))
 arms = lambda g: sum(x for n, x in g.items() if n.startswith(("upperarm_", "lowerarm_", "hand_")))
 thin(body, [
     # the trunk and legs (under the clothes) to a third; the face, hands and arms kept for now
-    (lambda p, g: min(1, 1.5 * max(face(p, g), fingers(g), arms(g))), float(os.environ.get("THIN", ".35"))),
+    (lambda p, g: min(1, 1.5 * max(face(p, g), fingers(g), arms(g))), float(os.environ.get("THIN", C.get("thin", .35)))),
     # then the face round the features, the palms and the arms a little, the features and fingertips kept whole
     (lambda p, g: min(1, 1.5 * core(p, g)), .55)])
 body.data.calc_loop_triangles(); print("THIN body", t0, "->", len(body.data.loop_triangles), "triangles")
 teeth = next(m for m in meshes if "teeth" in m.name)  # (the stock teeth are 7,000 triangles, for a mouth seen only when it opens)
 thin(teeth, [(lambda p, g: 0, .1)])
+if C.get("hair_keep", 1) < 1: thin(hair, [(lambda p, g: 0, C["hair_keep"])])  # (within the budget; the strands keep their texture)
 
 # to the exact height in metres
 bpy.context.view_layer.update()
