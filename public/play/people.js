@@ -31,11 +31,11 @@ const WEAVE = canvasTex(256, (g, S) => {
 // Folds hanging straight down: a normal map that ripples across u.
 const FOLDS = canvasTex(256, (g, S) => {
   const img = g.createImageData(S, S), h = [];
-  const waves = Array.from({length: 7}, (_, k) => ({f: 2 + k + (Math.random() * 2 | 0), a: Math.random() * .7 + .3, p: Math.random() * 6.3}));
+  const waves = [1, 2].map(f => ({f, a: Math.random() * .4 + .6, p: Math.random() * 6.3})); // (two broad folds a tile: the texture repeats four times round a skirt, and seven waves up to f 10 made forty narrow ridges of light, the "corduroy", 30 Nov)
   for (let x = 0; x < S; x++) { let v = 0; for (const w of waves) v += w.a / w.f * Math.sin(x / S * Math.PI * 2 * w.f + w.p); h.push(v); }
   for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) {
-    const dx = (h[(x + 1) % S] - h[(x + S - 1) % S]) * 40 + (Math.random() - .5) * .25, i = (y * S + x) * 4;
-    const n = new THREE.Vector3(-dx, (Math.random() - .5) * .2, 1).normalize();
+    const dx = (h[(x + 1) % S] - h[(x + S - 1) % S]) * 45, i = (y * S + x) * 4;
+    const n = new THREE.Vector3(-dx, 0, 1).normalize();
     img.data[i] = (n.x * .5 + .5) * 255; img.data[i + 1] = (n.y * .5 + .5) * 255; img.data[i + 2] = (n.z * .5 + .5) * 255; img.data[i + 3] = 255;
   }
   g.putImageData(img, 0, 0);
@@ -242,14 +242,20 @@ function drape(body, {from, to, mat, off = .02, flare = .06, folds = .012, arc =
   for (let j = 0; j < rows; j++) {
     const t = j / (rows - 1), y0 = from - (from - to) * t;
     const o = O ? O[j] : outline(B, y0, step * .8, SEG, include); if (cz0 === null) cz0 = o.cz;
-    const cur = [];
+    const cur = [], ang = [];
     for (let c = 0; c < cols; c++) {
       const a = full ? c / cols * Math.PI * 2 : arc[0] + (arc[1] - arc[0]) * c / (cols - 1);
       const s = Math.floor(((a % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2) / (Math.PI * 2) * SEG) % SEG;
       let rad = o.r[s] + off;
       if (prev && cling) rad = Math.max(rad, prev[c] * shrink); // cloth hangs from the widest point, it doesn't cling (unless it's cut to fit)
-      cur.push(rad);
-      const fold = folds * .6 * t * (Math.sin(a * 7 + seed) * .7 + Math.sin(a * 13 + seed * 2) * .3);
+      cur.push(rad); ang.push(a);
+    }
+    // each column kept its own widest point all the way down, so neighbours drifted apart and the skirt stood in
+    // narrow vertical ridges (the "corduroy"); smoothed round the ring, the cloth stays one surface (30 Nov)
+    for (let k = 0; k < 3 && prev && cling; k++) { const r0 = cur.slice(); for (let c = 0; c < cols; c++) { const l = full ? (c + cols - 1) % cols : Math.max(0, c - 1), r = full ? (c + 1) % cols : Math.min(cols - 1, c + 1); cur[c] = Math.max(r0[c], (r0[l] + r0[c] * 2 + r0[r]) / 4); } }
+    for (let c = 0; c < cols; c++) {
+      const a = ang[c], rad = cur[c];
+      const fold = folds * .6 * t * (Math.sin(a * 4 + seed) * .65 + Math.sin(a * 7 + seed * 2) * .35); // (a few broad folds: at 7 and 13 round the body even small ones tilted the surface into narrow ridges of light, the "corduroy", 30 Nov)
       const R = rad + flare * t * t + fold;
       const y = y0 - (t > .999 ? hem(a) : hem(a) * t * t);
       const x = Math.cos(a) * R, z = cz0 * (1 - t) + o.cz * t + Math.sin(a) * R;
@@ -286,6 +292,7 @@ function skirtWeights(B, legShare = .55) {
 }
 // A cloak from the shoulders to the calves: the top moves with the chest, the lower part with the hips (the old ones
 // stopped at the waist and hung like boards, 19 Nov)
+const CLOAK_HEM = a => .035 * Math.abs(Math.sin(a * 4.5 + .7)); // (cloaks: an uneven hem, deeper folds, wrapping round the sides; they hung like flat boards behind, 30 Nov)
 const cloakWeights = B => boneWeights(B, (x, y) => y > 1.15 ? [["spine_03", 1]] : y > .95 ? [["spine_03", .4], ["spine_02", .3], ["spine_01", .3]] : [["spine_01", .4], ["pelvis", .6]]);
 function boneWeights(B, list) { // e.g. [["spine_03", 1]] or a function of height
   return (x, y, z, t, a) => new Map((typeof list === "function" ? list(x, y, z, t, a) : list).map(([n, w]) => [B.idx[n], w]));
@@ -329,7 +336,7 @@ function petasos() { // a traveller's felt hat with a wide brim and two small wi
 function wing(side, x, y, z, size = 1, swept = false) { // a small feathered wing (swept: lying back along a hat, fanned only a little)
   const w = new THREE.Group();
   for (let k = 0; k < 5; k++) {
-    const sh = new THREE.Shape(); const L = (.07 + k * .018) * size, H = .018 * size;
+    const sh = new THREE.Shape(); const L = (.07 + k * .018) * size, H = (swept ? .03 : .018) * size; // (swept, on the hat: broader feathers; thin, they read as sticks, 30 Nov)
     sh.moveTo(0, 0); sh.quadraticCurveTo(L * .5, H * 1.4, L, H * .3); sh.quadraticCurveTo(L * .55, -H * .2, 0, 0);
     const f = new THREE.Mesh(new THREE.ShapeGeometry(sh, 6), feather);
     f.rotation.z = swept ? .06 + k * .08 : .25 + k * .17; f.position.y = -k * .004 * size; w.add(f);
@@ -442,7 +449,7 @@ const LOOKS = {
     put(p, drape(body, SEATED ? {from: 1.0, to: .6, mat: cloth(0xe9e0cc, {folds: true}), flare: .05, weightsAt: skirtWeights(B)} // (standing: the old cut had a stepped hem and the legs came through it, 19 Nov)
       : {from: 1.0, to: .6, mat: cloth(0xe9e0cc, {folds: true}), off: .022, flare: .11, folds: .006, step: .03, shrink: 1, soft: 8, weightsAt: skirtWeights(B, .5)}));
     put(p, drape(body, {from: 1.035, to: .985, mat: leather, off: .026, flare: 0, folds: 0, weightsAt: boneWeights(B, [["pelvis", 1]])}));
-    put(p, drape(body, {from: 1.5, to: .3, arc: [Math.PI * 1.08, Math.PI * 1.92], mat: cloth(0x8c2f24, {folds: true}), off: .05, flare: .2, folds: .035, weightsAt: cloakWeights(B)}));
+    put(p, drape(body, {from: 1.5, to: .3, arc: [Math.PI * 1.03, Math.PI * 1.97], mat: cloth(0x8c2f24, {folds: true}), off: .05, flare: .2, folds: .06, hem: CLOAK_HEM, weightsAt: cloakWeights(B)}));
     mount(p, "clavicle_r", new THREE.Mesh(new THREE.SphereGeometry(.022, 12, 8), gold), new THREE.Vector3(-.13, 1.47, .06));
     mount(p, "Head", petasos(), new THREE.Vector3(0, p.norm ? 1.805 : 1.755, -.02));
     mount(p, "spine_03", caduceus(), new THREE.Vector3(.05, 1.25, -.17), [0, 0, -.5]);
@@ -468,20 +475,20 @@ const LOOKS = {
   // Elpenor: the youngest of Odysseus' crew, a sailor in a work tunic fastened on one shoulder.
   elpenor: {tone: 0xf2dcc4, hair: ["hair_buzzed"], hairColor: 0x2a1d14, dress(p, B, body) {
     if (p.toon) return mensDrape(p, B, body, {color: 0x5b6b78, style: "plain"});
-    const t = cloth(0x5b6b78);
+    const t = cloth(0x4a4d54);
     // fastened on the left shoulder; the right shoulder and chest are bare
     put(p, wrap(body, UPPER, {mat: t, clip: `${NECKLINE} && b.x < .3 && b.y > .97 && b.y < max(1.24, 1.31 + 1.5 * b.x)`}));
-    put(p, drape(body, {from: 1.0, to: .66, mat: cloth(0x5b6b78, {folds: true}), flare: .04, weightsAt: skirtWeights(B, .8)}));
+    put(p, drape(body, {from: 1.0, to: .66, mat: cloth(0x4a4d54, {folds: true}), flare: .04, weightsAt: skirtWeights(B, .8)}));
     put(p, drape(body, {from: 1.03, to: .99, mat: cloth(0x3b2a1c), off: .025, flare: 0, folds: 0, weightsAt: boneWeights(B, [["pelvis", 1]])}));
   }},
   // Theseus: the hero of Athens, older now and bearded, in a red cloak with his father's sword.
   theseus: {tone: 0xf6dfc6, hair: ["hair_simpleparted", "hair_beard"], hairColor: 0x3a2516, dress(p, B, body) {
     if (p.toon) { beard(p, body, 0x3a2516); mensDrape(p, B, body, {color: 0xe2d6bc, accent: 0x8f2f22}); mount(p, "pelvis", sword(), new THREE.Vector3(.2, .99, .02), [0, 0, .35]); return; }
     beard(p, body, 0x3a2516);
-    put(p, wrap(body, UPPER, {mat: cloth(0xd8cdb6), clip: `${NECKLINE} && ${SLEEVE(.31)} && b.y > .97`}));
-    put(p, drape(body, {from: 1.0, to: .68, mat: cloth(0xd8cdb6, {folds: true}), flare: .04, weightsAt: skirtWeights(B, .8)}));
+    put(p, wrap(body, UPPER, {mat: cloth(0xe6dfd0), clip: `${NECKLINE} && ${SLEEVE(.31)} && b.y > .97`}));
+    put(p, drape(body, {from: 1.0, to: .68, mat: cloth(0xe6dfd0, {folds: true}), flare: .04, weightsAt: skirtWeights(B, .8)}));
     put(p, drape(body, {from: 1.035, to: .985, mat: leather, off: .027, flare: 0, folds: 0, weightsAt: boneWeights(B, [["pelvis", 1]])}));
-    put(p, drape(body, {from: 1.5, to: .3, arc: [Math.PI * 1.08, Math.PI * 1.92], mat: cloth(0x8f2f22, {folds: true}), off: .05, flare: .2, folds: .035, weightsAt: cloakWeights(B)}));
+    put(p, drape(body, {from: 1.5, to: .3, arc: [Math.PI * 1.03, Math.PI * 1.97], mat: cloth(0x8f2f22, {folds: true}), off: .05, flare: .2, folds: .06, hem: CLOAK_HEM, weightsAt: cloakWeights(B)}));
     mount(p, "clavicle_r", new THREE.Mesh(new THREE.SphereGeometry(.022, 12, 8), gold), new THREE.Vector3(-.13, 1.47, .06));
     mount(p, "pelvis", sword(), new THREE.Vector3(.2, .99, .02), [0, 0, .35]);
   }},
@@ -489,10 +496,10 @@ const LOOKS = {
   pirithous: {tone: 0xe9cdb0, hair: ["hair_long", "hair_beard"], hairColor: 0x1d140d, dress(p, B, body) {
     if (p.toon) { beard(p, body, 0x1d140d, {chin: .4}); mensDrape(p, B, body, {style: "bare", accent: 0x3e2050}); return; }
     beard(p, body, 0x1d140d, {chin: .4});
-    put(p, wrap(body, UPPER, {mat: cloth(0x6b4a7a), clip: `${NECKLINE} && ${SLEEVE(.31)} && b.y > .97`}));
-    put(p, drape(body, {from: 1.0, to: .68, mat: cloth(0x6b4a7a, {folds: true}), flare: .04, weightsAt: skirtWeights(B, .8)}));
+    put(p, wrap(body, UPPER, {mat: cloth(0x221c20), clip: `${NECKLINE} && ${SLEEVE(.31)} && b.y > .97`}));
+    put(p, drape(body, {from: 1.0, to: .68, mat: cloth(0x221c20, {folds: true}), flare: .04, weightsAt: skirtWeights(B, .8)}));
     put(p, drape(body, {from: 1.035, to: .985, mat: gold, off: .027, flare: 0, folds: 0, weightsAt: boneWeights(B, [["pelvis", 1]])}));
-    put(p, drape(body, {from: 1.48, to: .3, arc: [Math.PI * 1.1, Math.PI * 1.9], mat: cloth(0xa9823a, {folds: true}), off: .05, flare: .2, folds: .035, weightsAt: cloakWeights(B)}));
+    put(p, drape(body, {from: 1.48, to: .3, arc: [Math.PI * 1.04, Math.PI * 1.96], mat: cloth(0x8e9096, {folds: true}), off: .05, flare: .2, folds: .06, hem: CLOAK_HEM, weightsAt: cloakWeights(B)}));
     const band = new THREE.Mesh(new THREE.TorusGeometry(.112, .008, 6, 40), gold); band.scale.set(1, 1.12, 1);
     // (no gold circlet: at a fixed height it sat crooked across his brow, and sized to his head it looked like a basket on his hair, 19 Nov)
   }},
@@ -500,45 +507,45 @@ const LOOKS = {
   mikon: {tone: 0xf3dcc2, hair: ["hair_buzzed", "hair_beard"], hairColor: 0x3b2a1c, dress(p, B, body) {
     if (p.toon) { beard(p, body, 0x2a1d14, {thick: .003, chin: 0, moustache: false, stubble: true}); return mensDrape(p, B, body, {color: 0xb0a284, style: "plain"}); }
     beard(p, body, 0x3b2a1c, {thick: .004, chin: 0, moustache: false}); // a few days of it
-    put(p, wrap(body, UPPER, {mat: cloth(0xa89a80), clip: `${NECKLINE} && ${SLEEVE(.34)} && b.y > .97`}));
-    put(p, drape(body, {from: 1.0, to: .6, mat: cloth(0xa89a80, {folds: true}), flare: .05, weightsAt: skirtWeights(B, .8)}));
-    put(p, drape(body, {from: 1.03, to: .99, mat: cloth(0x4a3a2a), off: .025, flare: 0, folds: 0, weightsAt: boneWeights(B, [["pelvis", 1]])}));
+    put(p, wrap(body, UPPER, {mat: cloth(0xd6cbb6), clip: `${NECKLINE} && ${SLEEVE(.34)} && b.y > .97`}));
+    put(p, drape(body, {from: 1.0, to: .6, mat: cloth(0xd6cbb6, {folds: true}), flare: .05, weightsAt: skirtWeights(B, .8)}));
+    put(p, drape(body, {from: 1.03, to: .99, mat: cloth(0x1c1a1a), off: .025, flare: 0, folds: 0, weightsAt: boneWeights(B, [["pelvis", 1]])}));
   }},  // Mikon a year on, sitting on the bank: the same clothes, long enough to cover him seated
   mikon_bank: {as: "mikon", tone: 0xf3dcc2, hair: ["hair_buzzed", "hair_beard"], hairColor: 0x3b2a1c, dress(p, B, body) {
     if (p.toon) { beard(p, body, 0x3b2a1c, {thick: .006, chin: .05}); return mensDrape(p, B, body, {color: 0xb0a284, style: "plain"}); }
     beard(p, body, 0x3b2a1c, {thick: .006, chin: .05}); // a year of it
-    put(p, wrap(body, UPPER, {mat: cloth(0xa89a80), clip: `${NECKLINE} && ${SLEEVE(.34)} && b.y > .97`}));
-    put(p, drape(body, {from: 1.0, to: .6, mat: cloth(0xa89a80, {folds: true}), flare: .05, weightsAt: skirtWeights(B, .8)}));
-    put(p, drape(body, {from: 1.03, to: .99, mat: cloth(0x4a3a2a), off: .025, flare: 0, folds: 0, weightsAt: boneWeights(B, [["pelvis", 1]])}));
-    seatedFall(p, B, body, cloth(0xa89a80, {folds: true}));
+    put(p, wrap(body, UPPER, {mat: cloth(0xd6cbb6), clip: `${NECKLINE} && ${SLEEVE(.34)} && b.y > .97`}));
+    put(p, drape(body, {from: 1.0, to: .6, mat: cloth(0xd6cbb6, {folds: true}), flare: .05, weightsAt: skirtWeights(B, .8)}));
+    put(p, drape(body, {from: 1.03, to: .99, mat: cloth(0x1c1a1a), off: .025, flare: 0, folds: 0, weightsAt: boneWeights(B, [["pelvis", 1]])}));
+    seatedFall(p, B, body, cloth(0xd6cbb6, {folds: true}));
   }},
   // Orpheus: young and clean-shaven, as the vase painters show him singing; a white tunic, a blue cloak.
   orpheus: {tone: 0xf6dcc0, hair: ["hair_simpleparted"], hairColor: 0x2e1c10, dress(p, B, body) {
     if (p.toon) return mensDrape(p, B, body, {color: 0xf0e8d8, accent: 0x2c3f6e, style: "cowl"});
     put(p, wrap(body, UPPER, {mat: cloth(0xeee6d4), clip: `${NECKLINE} && ${SLEEVE(.33)} && b.y > .97`}));
     put(p, drape(body, {from: 1.0, to: .6, mat: cloth(0xeee6d4, {folds: true}), flare: .05, weightsAt: skirtWeights(B, .8)}));
-    put(p, drape(body, {from: LONG ? .15 : .64, to: LONG ? .11 : .6, free: true, mat: cloth(0x2c3f6e), off: .055, flare: 0, folds: 0, weightsAt: skirtWeights(B, .8)})); // (a trim at the hem, wherever the hem is)
+    put(p, drape(body, {from: LONG ? .15 : .64, to: LONG ? .11 : .6, free: true, mat: cloth(0x1c2131), off: .055, flare: 0, folds: 0, weightsAt: skirtWeights(B, .8)})); // (a trim at the hem, wherever the hem is)
     put(p, drape(body, {from: 1.035, to: .985, mat: leather, off: .027, flare: 0, folds: 0, weightsAt: boneWeights(B, [["pelvis", 1]])}));
-    put(p, drape(body, {from: 1.5, to: .3, arc: [Math.PI * 1.08, Math.PI * 1.92], mat: cloth(0x2c3f6e, {folds: true}), off: .05, flare: .2, folds: .035, weightsAt: cloakWeights(B)}));
+    put(p, drape(body, {from: 1.5, to: .3, arc: [Math.PI * 1.03, Math.PI * 1.97], mat: cloth(0x1c2131, {folds: true}), off: .05, flare: .2, folds: .06, hem: CLOAK_HEM, weightsAt: cloakWeights(B)}));
     mount(p, "clavicle_r", new THREE.Mesh(new THREE.SphereGeometry(.022, 12, 8), gold), new THREE.Vector3(-.13, 1.47, .06));
   }},
   // The wedding at Corinth. Demeas, the uncle who gives the toast.
-  demeas: {dress(p, B, body) { if (p.toon) beard(p, body, 0xe8e2d8, {thick: .018, chin: .6}); greek(p, B, body, 0xd9cdb0, 0x6b2a5a); }}, // a bushy white beard
+  demeas: {dress(p, B, body) { if (p.toon) beard(p, body, 0xe8e2d8, {thick: .018, chin: .6}); greek(p, B, body, 0xe4dccb, 0x5a1420); }}, // a bushy white beard
   // Kleio, the aunt who runs everything.
-  aunt: {body: "female", dress(p, B, body) { if (p.toon) weddingDrape(p, B, body, {color: 0x1f3a6a, fabric: "jersey", armband: true}); else gown(p, B, body, 0x1f3a6a, 0x9ab0d8, {veil: 0x26385f}); }},
+  aunt: {body: "female", dress(p, B, body) { if (p.toon) weddingDrape(p, B, body, {color: 0x1f3a6a, fabric: "jersey", armband: true}); else gown(p, B, body, 0x161318, 0xa8a8ae, {veil: 0x161318}); }},
   // Lykon, Mikon's friend, who has heard the goat joke before.
-  lykon: {dress(p, B, body) { greek(p, B, body, 0x6b7a4a, 0x4a3a2a); }},
+  lykon: {dress(p, B, body) { greek(p, B, body, 0x2a2626, 0x7a1a22); }},
   // Nikias, the groom, in white with a myrtle wreath.
   nikias: {dress(p, B, body) { greek(p, B, body, 0xf2ede2, 0xf2ede2, {wreath: true}); }},
   // Thea, the bride: saffron, a veil, a wreath.
-  thea: {body: "female", dress(p, B, body) { if (p.bare) theaGown(p, B, body); else if (p.toon) weddingDrape(p, B, body, {color: 0xe8b04a, wreath: true}); else columnGown(p, B, body, 0xe0a63c, {wreath: true, sheer: 0xf6efe2}); }}, // a bride too: the same liquid silk, in saffron
+  thea: {body: "female", dress(p, B, body) { if (p.bare) theaGown(p, B, body); else if (p.toon) weddingDrape(p, B, body, {color: 0xe8b04a, wreath: true}); else columnGown(p, B, body, 0xeee7da, {wreath: true, sheer: 0x8a1424}); }}, // a bride too: the same liquid silk, in saffron
   // Eurydice on her wedding day: alive, in saffron, with a myrtle wreath
   eurydice_alive: {as: "eurydice", body: "female", dress(p, B, body) { if (p.toon) weddingDrape(p, B, body, {wreath: true}); else gown(p, B, body, 0xf2ead8, 0xe8c87a, {wreath: true}); }},
   // the same, standing, for the meadow: a full-length chiton, and a skirt for when she falls
   eurydice_meadow: {as: "eurydice", body: "female", dress(p, B, body) { if (p.toon) weddingDrape(p, B, body, {wreath: true, kneel: true}); else gown(p, B, body, 0xf2ead8, 0xe8c87a, {wreath: true, kneel: true}); }},
   // the piper, who does not stop playing for anything
-  piper: {dress(p, B, body) { greek(p, B, body, 0x8a2a20, 0x5a1a14); mount(p, "Head", aulos(), new THREE.Vector3(0, 1.6, .2), [1.15, 0, 0]); }},
-  dancer: {body: "female", dress(p, B, body) { if (p.toon) weddingDrape(p, B, body, {color: 0xb5562e, fabric: "jersey", armband: true}); else gown(p, B, body, 0xc84a6a, 0xf0b8c8); }},
+  piper: {dress(p, B, body) { greek(p, B, body, 0x8a1c1c, 0x1a1616); mount(p, "Head", aulos(), new THREE.Vector3(0, 1.6, .2), [1.15, 0, 0]); }},
+  dancer: {body: "female", dress(p, B, body) { if (p.toon) weddingDrape(p, B, body, {color: 0xb5562e, fabric: "jersey", armband: true}); else gown(p, B, body, 0x8a1424, 0xefe8dc); }},
   // A shade on the meadow: anyone at all, faded.
   shade: {tone: 0xffffff, hair: ["hair_simpleparted"], hairColor: 0x3a3028, sandals: false, ghost: true, dress(p, B, body) {
     put(p, wrap(body, UPPER, {mat: cloth(0xd8d4ca), clip: `${NECKLINE} && ${SLEEVE(.34)} && b.y > .97`}));
@@ -555,7 +562,7 @@ const LOOKS = {
       : {from: 1.02, to: .08, mat: black, off: .02, flare: .12, folds: .008, step: .03, shrink: 1, soft: 8, weightsAt: skirtWeights(B, .55)})); // (standing: lumpy at the hem, 19 Nov)
     if (SEATED) seatedFall(p, B, body, black);
     put(p, drape(body, {from: 1.05, to: 1.0, mat: gold, off: .03, flare: 0, folds: 0, weightsAt: boneWeights(B, [["pelvis", 1]])}));
-    put(p, drape(body, {from: 1.52, to: .25, arc: [Math.PI * 1.05, Math.PI * 1.95], mat: black, off: .05, flare: .2, folds: .035, weightsAt: cloakWeights(B)}));
+    put(p, drape(body, {from: 1.52, to: .25, arc: [Math.PI * 1.05, Math.PI * 1.95], mat: black, off: .05, flare: .2, folds: .06, hem: CLOAK_HEM, weightsAt: cloakWeights(B)}));
     crownOn(p, crown(0x2b2622, true), p.norm ? 1.8 : 1.755);
   }},
   // Sisyphus: dust, a work tunic gone brown, and a boulder that comes back down.
@@ -586,8 +593,8 @@ function greek(p, B, body, color, cloak, {veil, wreath, kneel} = {}) { // cloak:
     const k = drape(body, {from: 1.0, to: .6, mat: cloth(color), flare: .2, folds: .01, weightsAt: boneWeights(B, [["pelvis", 1]])}); put(p, k); k.visible = false;
     p.kneel = on => { skirt.visible = !on; k.visible = on; }; }
   put(p, drape(body, {from: 1.035, to: .985, mat: leather, off: .027, flare: 0, folds: 0, weightsAt: boneWeights(B, [["pelvis", 1]])}));
-  if (cloak !== null && !SEATED) put(p, drape(body, {from: 1.5, to: .3, arc: [Math.PI * 1.1, Math.PI * 1.9], mat: cloth(cloak, {folds: true}), off: .05, flare: .2, folds: .035, weightsAt: cloakWeights(B)}));
-  if (veil) put(p, wrap(body, (x, y, z, d) => (d === "Head" || d === "neck_01") && z < .02, {clip: "!(b.z > -.03 && pow(b.x / .09, 2.) + pow((b.y - 1.65) / .14, 2.) < 1.)", mat: cloth(veil), off: .018, smooth: 3, bulge: (x, y, z) => Math.max(0, -z) * .1}));
+  if (cloak !== null && !SEATED) put(p, drape(body, {from: 1.5, to: .3, arc: [Math.PI * 1.04, Math.PI * 1.96], mat: cloth(cloak, {folds: true}), off: .05, flare: .2, folds: .06, hem: CLOAK_HEM, weightsAt: cloakWeights(B)}));
+  if (veil) put(p, wrap(body, (x, y, z, d) => (d === "Head" || d === "neck_01") && z < .02, {clip: "!(b.z > -.03 && pow(b.x / .09, 2.) + pow((b.y - 1.65) / .14, 2.) < 1.)", mat: cloth(veil), off: .018, smooth: 12, bulge: (x, y, z) => Math.max(0, -z) * .1}));
   if (wreath) wreathOn(p, {flowers: p.female, lift: p.female ? -.03 : 0});
 }
 // The fall of a seated gown: a panel of cloth that hangs from the knees to the floor in front of the shins,
@@ -632,9 +639,9 @@ function gown(p, B, body, color, cape, {wreath, kneel, veil} = {}) {
   if (kneel) { const k = drape(body, {from: 1.2, to: .6, mat: silk(color), off: .03, flare: .3, folds: .015, weightsAt: boneWeights(B, [["pelvis", 1]])}); put(p, k); k.visible = false; p.kneel = on => { skirt.visible = !on; k.visible = on; }; }
   put(p, drape(body, {from: 1.235, to: 1.195, mat: gold, off: .062, flare: 0, folds: 0, weightsAt: boneWeights(B, [["spine_02", 1]])}));
   if (cape && !SEATED) put(p, drape(body, {from: 1.3, to: .12, arc: [Math.PI * 1.25, Math.PI * 1.75], mat: silk(cape, {folds: true, sheer: .25}), off: .045, flare: .1, folds: .025, include: d => TORSO.test(d), weightsAt: boneWeights(B, [["spine_03", 1]])}));
-  if (veil) put(p, wrap(body, (x, y, z, d) => (d === "Head" || d === "neck_01") && z < .02, {clip: "!(b.z > -.03 && pow(b.x / .09, 2.) + pow((b.y - 1.65) / .14, 2.) < 1.)", mat: cloth(veil), off: .018, smooth: 3, bulge: (x, y, z) => Math.max(0, -z) * .1}));
+  if (veil) put(p, wrap(body, (x, y, z, d) => (d === "Head" || d === "neck_01") && z < .02, {clip: "!(b.z > -.03 && pow(b.x / .09, 2.) + pow((b.y - 1.65) / .14, 2.) < 1.)", mat: cloth(veil), off: .018, smooth: 12, bulge: (x, y, z) => Math.max(0, -z) * .1}));
   // a broad collar of gold at the neckline, and drops at the ears
-  const collar = new THREE.Group(); for (let i = 0; i < 26; i++) { const a = Math.PI * (.08 + .84 * i / 25), b = new THREE.Mesh(new THREE.SphereGeometry(i % 2 ? .0045 : .006, 8, 6), gold); b.position.set(Math.cos(a) * .078, -Math.sin(a) * .022 * (i % 2 ? 1.4 : 1), Math.sin(a) * .07); collar.add(b); }
+  const collar = new THREE.Group(); for (let i = 0; i < 26; i++) { const a = Math.PI * (.08 + .84 * i / 25), b = new THREE.Mesh(new THREE.SphereGeometry(i % 2 ? .0035 : .0048, 8, 6), gold); b.position.set(Math.cos(a) * .066, -Math.sin(a) * .018 * (i % 2 ? 1.4 : 1), Math.sin(a) * .058); collar.add(b); } // (closer to the neck: it stood out in front of it, 30 Nov)
   mount(p, "neck_01", collar, new THREE.Vector3(0, p.norm ? 1.565 : 1.5, .005));
   for (const sx of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(.006, 8, 6), gold), d = new THREE.Mesh(new THREE.SphereGeometry(.0045, 8, 6), gold); d.scale.y = 1.5; d.position.y = -.011; e.add(d); mount(p, "Head", e, earAt(p, sx)); }
   // gold cuffs where the sleeves end
@@ -647,7 +654,7 @@ function gown(p, B, body, color, cape, {wreath, kneel, veil} = {}) {
 // underneath and have no bare skin to show, so the gown covers the shoulders and arms, cut close and smoothed
 // so nothing of the clothes underneath shows through its shape.)
 function columnGown(p, B, body, color, {wreath = false, sheer} = {}) {
-  const silkM = drapeCloth(color, "liquid"), skirtM = silkM.clone(); skirtM.normalScale = new THREE.Vector2(.22, .22); /* (soft pleats: at full strength they zigzagged) */
+  const silkM = drapeCloth(color, "liquid").clone(), skirtM = silkM.clone(); skirtM.normalMap = FOLDS; skirtM.normalScale = new THREE.Vector2(.35, .35); silkM.normalMap = null; /* (fine pleats read as corduroy on the bodice and skirt: smooth silk above, a few broad folds below, 30 Nov) */
   const plainM = silkM.clone(); plainM.normalMap = null; /* (the sleeves: pleats ran across them in stripes) */
   const torso = d => TORSO.test(d);
   // the bodice: smooth rings round the body's outline, up to a high boat neck (copied from the body's surface, it
@@ -669,7 +676,7 @@ function columnGown(p, B, body, color, {wreath = false, sheer} = {}) {
   put(p, drape(body, {from: 1.1, to: .99, mat: gold, off: .03, flare: 0, folds: 0, step: .011, cling: false, free: true, soft: 10, include: torso, weightsAt: boneWeights(B, [["spine_01", .5], ["pelvis", .5]])}));
   // a gold collar round the top of the boat neck, and gold cuffs at the wrists
   { const s = p.bones.neck_01.getWorldPosition(new THREE.Vector3()), e = p.bones.Head.getWorldPosition(new THREE.Vector3()), k = p.root.scale.x || 1, col = new THREE.Group();
-    for (let i = 0; i < 30; i++) { const a = i / 30 * Math.PI * 2, b = new THREE.Mesh(new THREE.SphereGeometry(.006 * k, 8, 6), gold); b.position.set(Math.cos(a) * .072 * k, 0, Math.sin(a) * .066 * k); col.add(b); }
+    for (let i = 0; i < 34; i++) { const a = i / 34 * Math.PI * 2, b = new THREE.Mesh(new THREE.SphereGeometry(.0045 * k, 8, 6), gold); b.position.set(Math.cos(a) * .06 * k, 0, Math.sin(a) * .055 * k); col.add(b); } // (close round the throat: bigger, it hung loose like a bead chain, 30 Nov)
     p.root.add(col); col.position.copy(s).lerp(e, .05); col.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), e.clone().sub(s).normalize()); col.updateMatrixWorld(true); p.bones.neck_01.attach(col); }
   for (const side of ["l", "r"]) { const c = new THREE.Mesh(new THREE.CylinderGeometry(.034, .033, .026, 24, 1, true), gold), lw = p.bones["lowerarm_" + side].getWorldPosition(new THREE.Vector3()), hw = p.bones["hand_" + side].getWorldPosition(new THREE.Vector3());
     const dir = hw.clone().sub(lw).normalize(); p.root.add(c); c.position.copy(hw).addScaledVector(dir, .008); c.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir); c.updateMatrixWorld(true); p.bones["hand_" + side].attach(c); }
@@ -968,7 +975,7 @@ function epicHermes(p, B, body) {
   flap.position.y = .035; bag.add(box, flap); const clasp = new THREE.Mesh(new THREE.SphereGeometry(.009, 8, 6), gold); clasp.position.set(0, .01, .03); bag.add(clasp);
   mount(p, "pelvis", bag, new THREE.Vector3(.2, .93, frontZ(B, .98) - .03), [0, -.5, 0]);
   // the cloak, dark, hanging behind from the shoulders
-  put(p, drape(body, {from: 1.47, to: SEATED ? .75 : .42, arc: [Math.PI * 1.1, Math.PI * 1.9], mat: drapeCloth(0x3a2a20, "jersey"), off: .05, flare: .12, folds: .04, free: true,
+  put(p, drape(body, {from: 1.47, to: SEATED ? .75 : .42, arc: [Math.PI * 1.04, Math.PI * 1.96], mat: drapeCloth(0x3a2a20, "jersey"), off: .05, flare: .12, folds: .04, free: true,
     include: d => TORSO.test(d), weightsAt: boneWeights(B, (x, y) => y > 1.15 ? [["spine_03", 1]] : [["spine_03", .6], ["spine_02", .4]])}));
   // bracers on the forearms, banded in gold
   for (const sd of ["l", "r"]) {
@@ -1002,11 +1009,11 @@ let FUPPER = (x, y, z, d) => y > .92 && y < 1.55 && (TORSO.test(d) || ARMS.test(
 function crownOn(p, c, y0) { // a crown sized to the skull (not the hair: buns made it a lampshade) and set at the hairline
   const P = p.skinPts?.length > 300 ? p.skinPts : null; if (!P) return mount(p, "Head", c, new THREE.Vector3(0, y0, -.012));
   let ty = -9; for (let i = 1; i < P.length; i += 3) ty = Math.max(ty, P[i]);
-  const y = ty - .04; let cx = 0, cz = 0, n = 0; for (let i = 0; i < P.length; i += 3) if (Math.abs(P[i + 1] - y) < .01) { cx += P[i]; cz += P[i + 2]; n++; } cx /= n || 1; cz /= n || 1;
+  const y = ty - .058; let cx = 0, cz = 0, n = 0; for (let i = 0; i < P.length; i += 3) if (Math.abs(P[i + 1] - y) < .01) { cx += P[i]; cz += P[i + 2]; n++; } cx /= n || 1; cz /= n || 1;
   const rs = []; for (let i = 0; i < P.length; i += 3) if (Math.abs(P[i + 1] - y) < .01) rs.push(Math.hypot(P[i] - cx, P[i + 2] - cz)); rs.sort((a, b) => a - b);
-  const r = rs[Math.floor(rs.length * .9)] || .09;
-  c.scale.setScalar(Math.max(.75, Math.min(1.05, (r + .018) / .11))); c.userData.fitted = true; // (+ the hair's thickness)
-  return mount(p, "Head", c, new THREE.Vector3(cx, y, cz));
+  const r = rs[Math.floor(rs.length * .6)] || .08;
+  c.scale.setScalar(Math.max(.6, Math.min(1, (r + .01) / .11))); c.userData.fitted = true; // (+ a little hair: with more, and set higher, it floated over her head like a tin can, 30 Nov)
+  return mount(p, "Head", c, new THREE.Vector3(cx, y, cz - .006), [-.14, 0, 0]); // (tipped back a little, as a crown sits)
 }
 function crown(color, spikes) {
   const g = new THREE.Group(), mat = new THREE.MeshStandardMaterial({color, roughness: .35, metalness: .9});

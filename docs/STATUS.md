@@ -125,3 +125,10 @@ Taken today at fixed camera spots with the random scenery seeded, so the same sh
 - 14 rewritten lines (v5_*) were never recorded and played as silent subtitles. Back to the recorded takes: Hermes v4_h4, v4_m7, v4_h8; Elpenor v2_e1, then Mikon v2_i3 and v4_i4 around the funeral flashback. Every line in both chapters now has a recording.
 - Later (Karnika: "later"): re-record Chapter I with ElevenLabs, about 7,900 characters on the free plan. Will also fix the garbled w_m3.
 - Tested: Chapter I plays to "You crossed", control at 144 s (was 160), 0 errors.
+
+## 30 Nov: clothes and accessories pass (coin-v81)
+- Stripes ("corduroy") on gowns and robes: the fold texture rippled about 40 times round a skirt. Now two broad folds a tile, broad geometric folds, smoothed skirt rings, smooth bodices on the column gowns.
+- Board palette: Mikon, Demeas, Theseus ivory; Lykon charcoal with a red cloak; Kleio black silk with a silver cape; dancer deep red; Thea ivory with a red veil (saffron read as bare skin); Pirithous black with a silver cloak; Orpheus midnight cloak; Elpenor slate; piper red and black.
+- Cloaks wrap round the sides, deeper folds, uneven hem. Hermes's hat wings have broader feathers.
+- Crowns fitted to the skull and set on the hair (Persephone's floated like a tin can); bead collars close round the throat; veils smoothed.
+- Not yet: Persephone's bodice is boxy with a notch at the chest; Hades's modern shirt collar shows at the neck; Thea's neckline edge is jagged.
