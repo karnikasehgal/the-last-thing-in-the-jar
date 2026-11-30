@@ -132,3 +132,10 @@ Taken today at fixed camera spots with the random scenery seeded, so the same sh
 - Cloaks wrap round the sides, deeper folds, uneven hem. Hermes's hat wings have broader feathers.
 - Crowns fitted to the skull and set on the hair (Persephone's floated like a tin can); bead collars close round the throat; veils smoothed.
 - Not yet: Persephone's bodice is boxy with a notch at the chest; Hades's modern shirt collar shows at the neck; Thea's neckline edge is jagged.
+
+## 30 Nov (later): dressed to the model sheets (coin-v82)
+- Karnika: "still off, refer to the board". Each character redressed to docs/model-sheets.md and references.md (both written from the board).
+- New: himation() (a mantle wrapped over the left shoulder and across to the right hip), hoodOn() (with an optional lining), veilOn().
+- Mikon oatmeal with a charcoal himation; Kleio navy with a navy-black himation drawn up as a hood; Demeas cream with a deep plum himation; Nikias ivory with a black himation; Lykon faded sage with a smoke-grey chlamys pinned at the right shoulder; Thea ivory with a saffron-gold veil; piper and dancer in black (red held back at the wedding).
+- Hermes: black hat, near-black red cloak. Hades: deep hood lined in red. Persephone: ivory silk under black organza, silver crown. Elpenor: charcoal with a faded red sail over one shoulder. Charon: faded blood red.
+- Still to do: mantle tops are square at the shoulder; Persephone's bodice is boxy; Hades's shirt collar shows; Mikon's shins show trousers when seated.
