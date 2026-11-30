@@ -476,7 +476,7 @@ const LOOKS = {
     put(p, drape(body, {from: 1.5, to: .3, arc: [Math.PI * 1.03, Math.PI * 1.97], mat: cloth(0x3a0c10, {folds: true}), off: .05, flare: .2, folds: .06, hem: CLOAK_HEM, weightsAt: cloakWeights(B)}));
     mount(p, "clavicle_r", new THREE.Mesh(new THREE.SphereGeometry(.022, 12, 8), gold), new THREE.Vector3(-.13, 1.47, .06));
     mount(p, "Head", petasos(), new THREE.Vector3(0, p.norm ? 1.805 : 1.755, -.02));
-    mount(p, "spine_03", caduceus(), new THREE.Vector3(.05, 1.25, -.17), [0, 0, -.5]);
+    mount(p, "spine_03", caduceus(), new THREE.Vector3(-.02, 1.22, -.135), [0, 0, -.45]); // (against the cloak: further out it hung in the air behind him, 30 Nov)
     for (const s of ["l", "r"]) { const g = new THREE.Group(), x = s === "l" ? .114 : -.114; g.add(wing(Math.sign(x), Math.abs(x) + .05, .1, -.07, .7)); mount(p, `foot_${s}`, g, new THREE.Vector3()); }
   }},
   // Charon, after Virgil: a frightening old ferryman in filth, a mass of white unkempt beard,
@@ -672,8 +672,9 @@ function gown(p, B, body, color, cape, {wreath, kneel, veil} = {}) {
   if (cape && !SEATED) put(p, drape(body, {from: 1.3, to: .12, arc: [Math.PI * 1.25, Math.PI * 1.75], mat: silk(cape, {folds: true, sheer: .25}), off: .045, flare: .1, folds: .025, include: d => TORSO.test(d), weightsAt: boneWeights(B, [["spine_03", 1]])}));
   if (veil) put(p, wrap(body, (x, y, z, d) => (d === "Head" || d === "neck_01") && z < .02, {clip: "!(b.z > -.03 && pow(b.x / .09, 2.) + pow((b.y - 1.65) / .14, 2.) < 1.)", mat: cloth(veil), off: .018, smooth: 12, bulge: (x, y, z) => Math.max(0, -z) * .1}));
   // a broad collar of gold at the neckline, and drops at the ears
-  const collar = new THREE.Group(); for (let i = 0; i < 26; i++) { const a = Math.PI * (.08 + .84 * i / 25), b = new THREE.Mesh(new THREE.SphereGeometry(i % 2 ? .0035 : .0048, 8, 6), gold); b.position.set(Math.cos(a) * .066, -Math.sin(a) * .018 * (i % 2 ? 1.4 : 1), Math.sin(a) * .058); collar.add(b); } // (closer to the neck: it stood out in front of it, 30 Nov)
-  mount(p, "neck_01", collar, new THREE.Vector3(0, p.norm ? 1.565 : 1.5, .005));
+  { const s0 = p.bones.neck_01.getWorldPosition(new THREE.Vector3()), e = p.bones.Head.getWorldPosition(new THREE.Vector3()), k = p.root.scale.x || 1, col = new THREE.Group(); // (a closed ring round the throat, set from the neck: at a fixed height it stood out in front of the chin, 30 Nov)
+    for (let i = 0; i < 34; i++) { const a = i / 34 * Math.PI * 2, b = new THREE.Mesh(new THREE.SphereGeometry(.0045 * k, 8, 6), gold); b.position.set(Math.cos(a) * .06 * k, 0, Math.sin(a) * .055 * k); col.add(b); }
+    p.root.add(col); col.position.copy(s0).lerp(e, .05); col.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), e.clone().sub(s0).normalize()); col.updateMatrixWorld(true); p.bones.neck_01.attach(col); }
   for (const sx of [-1, 1]) { const e = new THREE.Mesh(new THREE.SphereGeometry(.006, 8, 6), gold), d = new THREE.Mesh(new THREE.SphereGeometry(.0045, 8, 6), gold); d.scale.y = 1.5; d.position.y = -.011; e.add(d); mount(p, "Head", e, earAt(p, sx)); }
   // gold cuffs where the sleeves end
   if (p.wrist) for (const side of ["l", "r"]) { const c = new THREE.Mesh(new THREE.TorusGeometry(.04, .008, 8, 24), gold), lw = new THREE.Vector3(), hw = new THREE.Vector3(); p.root.updateMatrixWorld(true); p.bones["lowerarm_" + side].getWorldPosition(lw); p.bones["hand_" + side].getWorldPosition(hw);
@@ -891,13 +892,13 @@ function flowerWreath({flowers = true, r = .1} = {}) {
 function wreathOn(p, {flowers = true, lift = 0} = {}) {
   if (p.headPts) { // an animated head: measure the hair where a crown sits (a little below its top) and ring it exactly there
     const P = p.headPts; let ty = -9; for (let i = 1; i < P.length; i += 3) ty = Math.max(ty, P[i]);
-    const y = ty - .065; let cx = 0, cz = 0, n = 0, r = 0;
+    const y = ty - .075; let cx = 0, cz = 0, n = 0, r = 0; // (lower and closer: higher up, wavy hair made it a halo floating over the head, 30 Nov)
     for (let i = 0; i < P.length; i += 3) if (Math.abs(P[i + 1] - y) < .012) { cx += P[i]; cz += P[i + 2]; n++; }
     cx /= n || 1; cz /= n || 1;
     // an oval: as wide as the hair at the sides, as deep as the hair in front (a quiff stands proud of the brow)
     const xs = [], zs = []; for (let i = 0; i < P.length; i += 3) if (Math.abs(P[i + 1] - y) < .012) { xs.push(Math.abs(P[i] - cx)); if (P[i + 2] > cz) zs.push(P[i + 2] - cz); }
     const pct = (a, q) => (a.sort((m, n) => m - n), a[Math.floor(a.length * q)] || .1);
-    const rx = Math.max(.09, pct(xs, .96) + .006), rz = Math.max(.09, pct(zs, .97) + .006);
+    const rx = Math.min(.1, Math.max(.085, pct(xs, .82))), rz = Math.min(.105, Math.max(.088, pct(zs, .85)));
     const w = flowerWreath({flowers, r: 1}); w.userData.fitted = true;
     for (const c of [...w.children]) { if (c.geometry?.type === "TorusGeometry") { w.remove(c); continue; } c.position.x *= rx; c.position.z *= rz; } // (the leaves and flowers move out onto the oval)
     const ring = []; for (let i = 0; i < 48; i++) { const a = i / 48 * Math.PI * 2; ring.push(new THREE.Vector3(Math.cos(a) * rx, 0, Math.sin(a) * rz)); }
@@ -983,7 +984,9 @@ function earAt(p, sx) { // just under the ear lobe on side sx, from the measured
   const P = p.skinPts?.length > 300 ? p.skinPts : null; if (!P) return new THREE.Vector3(sx * .072, p.norm ? 1.66 : 1.6, -.005);
   let best = null; for (let i = 0; i < P.length; i += 3) { const y = P[i + 1]; if (y < 1.57 || y > 1.7) continue; const x = P[i] * sx; if (!best || x > best[0]) best = [x, y, P[i + 2]]; }
   let lobe = best[1]; for (let i = 0; i < P.length; i += 3) if (P[i] * sx > best[0] - .012 && Math.abs(P[i + 2] - best[2]) < .03 && P[i + 1] > 1.55 && P[i + 1] < best[1]) lobe = Math.min(lobe, P[i + 1]);
-  return new THREE.Vector3(sx * (best[0] - .004), lobe - .004, best[2]);
+  // (the "head" mesh carries some hair too: its widest point could be a fringe or a bob, and the earrings hung in the air
+  // beside the cheeks. An ear is close to the skull, at the lobe's height: held to that, 30 Nov)
+  return new THREE.Vector3(sx * Math.min(.074, best[0] - .004), Math.min(1.635, Math.max(1.585, lobe - .004)), Math.max(-.03, Math.min(.01, best[2])));
 }
 function headFit(p) { // from the measured hair: its top, its middle, its half-width just under the top
   const P = p.headPts; let ty = -9; for (let i = 1; i < P.length; i += 3) ty = Math.max(ty, P[i]);
