@@ -668,6 +668,16 @@ function sway(mesh, amp = .015, speed = 1) {
   mesh.onBeforeRender = () => { SWAY_T.value = performance.now() / 1000; };
   return mesh;
 }
+// Rounded shoulders: the jacket inside the realistic body gave the gown a flat shelf at one height with square corners
+// over the arms (measured on Thea: level at 1.427 out to 17 cm from the middle, then straight down). Every cloth point
+// above a shoulder line is pulled down onto it: level at the neck, curving down over the shoulder, then falling with
+// the arm (slope 1), so it never presses into the arm further out.
+function roundShoulders(meshes, {top, x0 = .05, c = 3.5}) {
+  const d0 = 1 / (2 * c), y0 = top - c * d0 * d0, line = ax => { const d = Math.max(0, ax - x0); return d < d0 ? top - c * d * d : y0 - (d - d0); };
+  for (const m of meshes) { const g = m.geometry, q = g.attributes.position;
+    for (let i = 0; i < q.count; i++) { const f = line(Math.abs(q.getX(i))); if (q.getY(i) > f) q.setY(i, f); }
+    q.needsUpdate = true; g.computeVertexNormals(); g.computeBoundingBox(); g.computeBoundingSphere(); }
+}
 function columnGown(p, B, body, color, {wreath = false, sheer, fine = false} = {}) {
   const gold = fine ? fineGold : GOLD;
   const silkM = fine ? fineSilk(color) : drapeCloth(color, "liquid"), skirtM = silkM.clone(); skirtM.normalScale = new THREE.Vector2(fine ? .18 : .22, fine ? .18 : .22); /* (soft pleats: at full strength they zigzagged) */
@@ -675,11 +685,14 @@ function columnGown(p, B, body, color, {wreath = false, sheer, fine = false} = {
   const torso = d => TORSO.test(d);
   // the bodice: smooth rings round the body's outline, up to a high boat neck (copied from the body's surface, it
   // showed the lapels and the belt bow of the jacket underneath)
-  put(p, drape(body, {from: 1.5, to: .98, mat: silkM, off: .004, flare: 0, folds: 0, step: .015, cling: false, free: true, soft: 14,
-    include: d => torso(d) || d === "neck_01", weightsAt: boneWeights(B, (x, y) => y > 1.42 ? [["spine_03", .6], ["neck_01", .4]] : y > 1.2 ? [["spine_03", 1]] : y > 1.08 ? [["spine_02", 1]] : [["spine_01", .6], ["pelvis", .4]])}));
+  const bodice = drape(body, {from: 1.5, to: .98, mat: silkM, off: .004, flare: 0, folds: 0, step: .015, cling: false, free: true, soft: 14,
+    include: d => torso(d) || d === "neck_01", weightsAt: boneWeights(B, (x, y) => y > 1.42 ? [["spine_03", .6], ["neck_01", .4]] : y > 1.2 ? [["spine_03", 1]] : y > 1.08 ? [["spine_02", 1]] : [["spine_01", .6], ["pelvis", .4]])});
   // the sleeves and shoulders: fitted, from the arms' own shape, slimmed and smoothed, to the wrist
-  put(p, wrap(body, (x, y, z, d) => (ARMS.test(d) || d === "clavicle_l" || d === "clavicle_r") && y > 1.0,
-    {mat: plainM, exact: true, off: .002, smooth: 22, clip: `abs(b.x) > .11 && abs(b.x) < ${(WRIST + .008).toFixed(3)}`}));
+  const sleeves = wrap(body, (x, y, z, d) => (ARMS.test(d) || d === "clavicle_l" || d === "clavicle_r") && y > 1.0,
+    {mat: plainM, exact: true, off: .002, smooth: 22, clip: `abs(b.x) > .11 && abs(b.x) < ${(WRIST + .008).toFixed(3)}`});
+  bodice.geometry.computeBoundingBox(); const shoulderTop = bodice.geometry.boundingBox.max.y + .008;
+  if (fine) roundShoulders([bodice, sleeves], {top: shoulderTop});
+  put(p, bodice); put(p, sleeves);
   // the skirt: a column from the hips to the floor that never narrows, a little train behind, soft pleats
   const skirt = SEATED ? drape(body, {from: 1.07, to: .6, mat: skirtM, flare: .04, folds: 0, weightsAt: skirtWeights(B, .8)})
     : drape(body, {from: 1.07, to: .6, mat: skirtM, off: .012, flare: .09, folds: .006, step: .03, shrink: 1, soft: 8, weightsAt: skirtWeights(B, .5), hem: a => Math.max(0, -Math.sin(a)) * .07});
@@ -687,8 +700,10 @@ function columnGown(p, B, body, color, {wreath = false, sheer, fine = false} = {
   put(p, skirt);
   if (SEATED) seatedFall(p, B, body, skirtM);
   // a sheer overlayer falling from the shoulders behind, if she wears one
-  if (sheer && !SEATED) put(p, (fine ? sway : m => m)(drape(body, {from: 1.42, to: .14, arc: [Math.PI * 1.15, Math.PI * 1.85], mat: silk(sheer, {folds: true, sheer: .45}), off: .03, flare: .14, folds: .02, free: true, shrink: 1, soft: 6,
-    include: torso, weightsAt: boneWeights(B, (x, y) => y > 1.15 ? [["spine_03", 1]] : [["spine_03", .6], ["spine_02", .4]])}), .03));
+  if (sheer && !SEATED) { const veil = drape(body, {from: 1.42, to: .14, arc: fine ? [Math.PI * 1.22, Math.PI * 1.78] : [Math.PI * 1.15, Math.PI * 1.85], /* (fine: narrower, so it falls behind the arms, not over the sleeves) */ mat: silk(sheer, {folds: true, sheer: .45}), off: .03, flare: .14, folds: .02, free: true, shrink: 1, soft: 6,
+    include: torso, weightsAt: boneWeights(B, (x, y) => y > 1.15 ? [["spine_03", 1]] : [["spine_03", .6], ["spine_02", .4]])});
+    if (fine) { roundShoulders([veil], {top: shoulderTop + .01}); sway(veil, .03); } /* (it falls from the rounded shoulders) */
+    put(p, veil); }
   // the belt: a broad band of gold where the bodice meets the skirt (it hides the join)
   put(p, drape(body, {from: 1.1, to: .99, mat: fine ? fineBelt : gold, off: fine ? .05 : .03, /* (at .03 the belt sat hidden inside the gown) */ flare: 0, folds: 0, step: .011, cling: false, free: true, soft: 10, include: torso, weightsAt: boneWeights(B, [["spine_01", .5], ["pelvis", .5]])}));
   // a gold collar round the top of the boat neck, and gold cuffs at the wrists
