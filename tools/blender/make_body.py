@@ -40,14 +40,17 @@ CAST = {
             ("head-oval", .4), ("head-age-decr", .3), ("chin-width-decr", .3), ("mouth-upperlip-volume-incr", .35), ("mouth-lowerlip-volume-incr", .3),
             ("mouth-angles-up", .25), ("mouth-cupidsbow-incr", .3), ("nose-scale-horiz-decr", .2), ("nose-point-up", .2), ("nose-volume-decr", .2),
             ("l-cheek-bones-incr", .2), ("r-cheek-bones-incr", .2),
-            # the upper lid a little lower and fuller, so she looks, rather than stares
-            ("l-eye-height1-decr", .25), ("r-eye-height1-decr", .25), ("l-eye-eyefold-down", .3), ("r-eye-eyefold-down", .3),
+            # the lids a little more open than MakeHuman's (lowered, with the game resting them a fifth shut too, she looked asleep)
+            ("l-eye-height1-incr", .2), ("r-eye-height1-incr", .2),
             # (she is only ever seen dressed: no nipples to show through a fitted bodice) and a rounder, softer bust
             ("nipple-point-decr", 1.0), ("nipple-size-decr", .6), ("breast-point-decr", 1.0), ("breast-trans-down", .2), ("breast-dist-incr", .15),
             ("breast-volume-vert-down", .25)],
-        skin="skins/toigo_light_skin_female_ginger/young_lightskinned_female_diffuse_ginger.png",
-        eyes="brownlight", eyebrows="eyebrow010", eyelashes="eyelashes02", hair="bob02", hair_layer=.008,  # (bob01 was tried: its fringe hides half her face)
-        hair_rgb=(.2, .065, .03), hair_gain=1.15, brow_rgb=(.16, .052, .024), lash_rgb=(.03, .015, .01)),
+        # clear pale skin with soft natural makeup, as the pin (the ginger skin's freckles read as dark spots in the game's light)
+        skin="skins/toigo_light_skin_with_natural_makeup/young_lightskinned_female_diffuse4.png",
+        # hair as the pin (641481540722610931) wears it: near-black brown, drawn back off the face into a knot at the back
+        # of the head (MPFB's braid, coiled up; see "chignon" below). (The auburn bob sat like a helmet and hid her brow.)
+        eyes="brownlight", eyebrows="eyebrow002", eyelashes="eyelashes02", hair="braid01", chignon=True,
+        hair_rgb=(.032, .018, .011), hair_gain=1.25, brow_rgb=(.035, .02, .012), lash_rgb=(.02, .012, .008)),
     # Mikon: a stocky, pear-shaped man of about 40, 1.68 m: short legs, a round belly, broad soft shoulders, big hands;
     # olive, weathered skin with two days of dark stubble; short black curls thinning on top; thick black brows.
     "mikon": dict(height=1.68, prefix="mikon_",
@@ -159,6 +162,64 @@ if C["hair"] == "bob02":  # (bob01's fringe sits clear of her eyes already; the 
             if gap > lim: q = q - hit[1] * (gap - lim)
         v.co = inv @ q; moved += 1
     print("FRINGE", moved, "eye", tuple(round(x, 3) for x in eye))
+if C.get("chignon"):
+    # The braid that hangs down her back, coiled into a knot against the back of the head (a Greek chignon). Each braid
+    # vertex keeps its place across the braid (how far it sits from the braid's middle line) and is carried along a
+    # spiral that winds inward and stands a little out from the skull, then is tied to the head bone alone.
+    hv = [hair.matrix_world @ v.co for v in hair.data.vertices]
+    hc = rig.matrix_world @ rig.data.bones["head"].head_local
+    knot_z = eyes_z0 - .01; nape_z = knot_z - .045
+    braid = [i for i, p in enumerate(hv) if p.z < nape_z + .015 and p.y > hc.y]
+    zb = sorted(hv[i].z for i in braid); z_top = nape_z + .015; z_bot = zb[0]
+    print("CHIGNON braid verts", len(braid), "of", len(hv), "from z", round(z_top, 3), "to", round(z_bot, 3))
+    # the braid's middle line, in slices down its length
+    NB = 40; bins = [[] for _ in range(NB)]
+    for i in braid: bins[min(NB - 1, int((z_top - hv[i].z) / (z_top - z_bot + 1e-6) * NB))].append(hv[i])
+    mid = []
+    for b in bins: mid.append(sum(b, mathutils.Vector()) / len(b) if b else None)
+    for k in range(NB):  # (empty slices take a neighbour's)
+        if mid[k] is None: mid[k] = next(m for m in mid[k:] + mid[::-1] if m is not None)
+    seg = [0.0]
+    for k in range(1, NB): seg.append(seg[-1] + (mid[k] - mid[k - 1]).length)
+    L = seg[-1] + 1e-6
+    back = max(p.y for p in hv if abs(p.z - knot_z) < .02 and abs(p.x) < .03)
+    K = mathutils.Vector((0, back + .004, knot_z))
+    R0, R1, BULGE, SQ = .03, .007, .02, .6
+    th0 = -math.pi / 2; turn = L / ((R0 + R1) / 2)
+    hg = hair.vertex_groups.get("head") or hair.vertex_groups.new(name="head")
+    for i in braid:
+        p = hv[i]; f = (z_top - p.z) / (z_top - z_bot + 1e-6) * (NB - 1); k = min(NB - 2, int(f)); t = f - k
+        c = mid[k].lerp(mid[k + 1], t); u = (seg[k] + (seg[k + 1] - seg[k]) * t) / L   # 0 at the nape, 1 at the tip
+        w = ss(nape_z + .015, nape_z - .01, p.z)  # (eased in just below the nape, so the cap and the knot join)
+        th = th0 + turn * u; R = R0 + (R1 - R0) * u
+        rad = mathutils.Vector((math.cos(th), 0, math.sin(th)))
+        q = K + rad * R + mathutils.Vector((0, BULGE * math.sin(math.pi * min(1, u * 1.6)) * .8 + .006, 0))
+        d = p - c
+        q = q + rad * (d.y * SQ) + mathutils.Vector((d.x * SQ * .6, abs(d.x) * SQ * .5, 0))  # across the braid: thickness outward, width into the bun
+        hair.data.vertices[i].co = inv @ p.lerp(q, w)
+        if w > 0:
+            v = hair.data.vertices[i]
+            for e in list(v.groups):
+                gname = hair.vertex_groups[e.group].name
+                if gname != "head": hair.vertex_groups[e.group].add([i], e.weight * (1 - w), "REPLACE")
+            hg.add([i], w + (1 - w) * next((e.weight for e in v.groups if e.group == hg.index), 0), "REPLACE")
+    # and nothing over the face: every strand in front of the ears and below the hairline is drawn up and back to it
+    # (the braid's own fringe fell across her forehead to the eyes), then laid on the skull
+    ev = [eyes.matrix_world @ v.co for v in eyes.data.vertices]; ez = sum(p.z for p in ev) / len(ev)
+    drawn = 0; bset = set(braid)
+    for i, v in enumerate(hair.data.vertices):
+        p = hair.matrix_world @ v.co
+        if i in bset and p.z < nape_z: continue
+        hl = ez + .058 - 6 * p.x * p.x  # the hairline: high at the middle of the brow, lower at the temples
+        w = ss(hc.y - .005, hc.y - .03, p.y)  # (in front of the ears only)
+        if w <= 0 or p.z >= hl: continue
+        q = mathutils.Vector((p.x * (1 - .25 * w), p.y, hl - (hl - p.z) * .12))
+        q = p.lerp(q, w)
+        hit = bvh.find_nearest(q)
+        if hit[0] is not None: q = hit[0] + hit[1] * .005
+        v.co = inv @ q; drawn += 1
+    print("DRAWN BACK", drawn)
+    print("CHIGNON knot at", tuple(round(x, 3) for x in K), "braid length", round(L, 3), "turns", round(turn / (2 * math.pi), 2))
 for v in hair.data.vertices:  # clear of the skin by a few millimetres
     p = hair.matrix_world @ v.co; hit = bvh.find_nearest(p)
     if hit[0] is None: continue

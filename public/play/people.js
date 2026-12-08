@@ -1439,7 +1439,7 @@ function makeRealPerson(id, look, {ASSETS, scene, scale, seated = false, asset, 
   root.scale.setScalar(scale);
   const clips = toon ? toonClips(src, ASSETS["rb_anims_" + (female ? "f" : "m")], rbClips(ASSETS, female), {real: bare}) : rbClips(ASSETS, female), mixer = new THREE.AnimationMixer(root);
   if (toon) { const swing = hairSprings(root), tick = mixer.update.bind(mixer); mixer.update = dt => { tick(dt); swing(dt); return mixer; }; } // hair settles after the body moves
-  person.expr = makeFace(root, {lid: bare ? .2 : 0}); person.clips = clips;
+  person.expr = makeFace(root, {lid: 0}); person.clips = clips;
   Object.assign(person, {mixer, action: null, current: null, speaking: false, play(name, fade = .35) {
     const want = CLIPMAP[name] || name, clip = clips[want] || clips.idle;
     if (!clip || this.current === name) return;
