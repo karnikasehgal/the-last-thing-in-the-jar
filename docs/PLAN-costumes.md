@@ -2,10 +2,12 @@
 
 **Version:** v1
 **Date:** 2026-12-07
-**Status:** Draft, waiting for Karnika's "go"
+**Status:** Approved on 2026-12-08 (Karnika: "Go, bare is fine")
 **Project folder:** `~/Documents/elpis`, branch `costumes/thea`. Progress goes in `docs/STATUS.md`. House rules: `CLAUDE.md`. Art bible: `docs/references.md`. Costume and body specs: `docs/model-sheets.md`. Blender pipeline: `tools/blender/README.md` on the `cast-build` branch.
 
 ### Change notes
+- v1.2 (2026-12-08): Unreal Engine (MetaHuman) added as the fallback if Blender can't get the face, hair or cloth right (Karnika: "use unreal engine if blender doesnt get it right"). A2 built, waiting for her pick.
+- v1.1 (2026-12-08): Approved. A1 passed: Karnika said "Go, bare is fine".
 - v1 (2026-12-07): First version. Written after Karnika called the v81 to v84 costumes "horrible" and the Thea material and shoulder fixes "still ugly", and asked for the characters to look like the board instead of box figures.
 
 ---
@@ -37,6 +39,7 @@ For each character (the whole project is done when every character in Chapter I 
 - **Chosen tier:** Free tools.
 - **Why this tier:** the free route (MakeHuman body, cloth simulated in Blender) already works in this repo, costs nothing, and its first result is far closer to the board than anything on `main`.
 - **One real example of what this tier can achieve:** the October Thea on branch `cast-build` (`?bare` in the look-dev page): bare arms, a high waist with gold cross-straps, real cloth folds to the floor, a sheer veil. Comparison image: `look-test/thea-box-vs-draped.jpg` (on the laptop only; `look-test/` is not in git).
+- **Fallback if Blender doesn't get it right (Karnika, 2026-12-08):** Unreal Engine's MetaHuman, still free. Unreal itself cannot be what players run (it no longer builds games for the web, and our game is a browser game), so it would only be the tool that makes the person: a MetaHuman face, body and hair, cut down to its lightest version, exported and loaded by three.js like the bodies today. Since June 2025 Epic's licence lets MetaHumans be used outside Unreal (CG Channel, 4 June 2025; check the current licence at metahuman.com/license before using one). Costs and risks: a download of tens of gigabytes (needs her yes), her own Epic Games sign-in, a heavy app on a laptop that overheats, a much heavier character to cut down to 35,000 triangles, and its hair is made for Unreal and may not survive export. Trigger: an assumption (A2 face and hair, or A3 cloth) fails twice in Blender, or Karnika says the Blender result isn't good enough. Code then writes a one-page test plan for one MetaHuman Thea and asks before downloading anything.
 - **What this tier cannot achieve:** the pins are photographs and paintings. A free 3D character in a browser game will look like a good video-game character, not like a photograph: the hair will be a shell, not strands, and the cloth will be shaped in Blender ahead of time, not simulated live in the game. Long sheer panels will swing a little (a cheap effect in the game), not billow like silk in wind. If Karnika wants closer to the photographs than that, the next step up is paid character assets or a 3D artist (on the later list), not more work at this tier.
 
 ## 6. Taste extract
@@ -99,7 +102,7 @@ The board: https://in.pinterest.com/karnika0801/game-design-costumes/ (16 pins, 
 - **Assets she supplies (owner, date):** a pin for each character, at the start of its stage.
 
 ## 10. Later list (out of scope for now)
-- Paid character assets or a 3D artist, if the free tier is not close enough after Thea and Mikon.
+- Paid character assets or a 3D artist, if the free tier (Blender, then Unreal's MetaHuman) is not close enough after Thea and Mikon.
 - Live cloth simulation in the browser (too slow for a browser game today).
 - Strand hair.
 - The crowd and shades in full couture (they get simpler versions of the main cast's clothes first).
@@ -134,6 +137,8 @@ Code stops, writes STATUS.md, and asks Karnika when:
 | 2026-12-07 | Stop polishing the realistic (Rocketbox) bodies | Their modern clothes are built into the model, so every gown must cover neck to wrist to floor; two passes of materials and shoulders were still "ugly" | More material and shape tweaks |
 | 2026-12-07 | Build on the October bare-body and Blender-cloth experiment (`cast-build`) | It already has bare arms, a high waist and real folds, the closest thing to the board we have, at no cost | Paid character assets; a 3D artist (later list) |
 | 2026-12-07 | Thea first, matched to the woman between the columns (pin 641481540722610931), colours and all | It is one-shoulder with a gold belt and long panels, the clearest "not a box" pin; matching it exactly makes the side-by-side easy to judge. Her story colours (saffron veil) can come back after the cut is right | Keep her model-sheet ivory and saffron from the start |
+| 2026-12-08 | Plan approved; bare shoulders and arms are fine (A1 passed) | Karnika: "Go, bare is fine" | No bare skin (would have stopped this plan) |
+| 2026-12-08 | Unreal Engine (MetaHuman) is the fallback if Blender can't get it right; it makes the character, the game stays three.js | Karnika asked for it; Unreal can't build for the web, so it can only be the character tool | Rebuilding the game in Unreal (it would no longer run in a browser or on the public site) |
 | 2026-12-07 | Ideas taken from GTA 6 (Karnika said yes to all four): materials that answer light differently, clothes that say who the person is, folds made in Blender, a gentle sway | Rockstar's characters read as real because of these, and all four fit a browser game | Strand hair and live cloth (too slow) |
 
 ## 14. Learning notes
