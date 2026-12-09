@@ -914,12 +914,29 @@ function pinIvory() {
   return PIN_IVORY || (PIN_IVORY = new THREE.MeshPhysicalMaterial({name: "ivory", color: 0xf3eee6, roughness: .62, sheen: .6, sheenRoughness: .5,
     sheenColor: new THREE.Color(0xffffff), specularIntensity: .25, normalMap: bodicePleats(.86, .76), normalScale: new THREE.Vector2(.2, .2), side: THREE.DoubleSide}));
 }
+// A slow sway, strongest at the bottom of a hanging cloth and nothing where it is fixed at the top. Done in the vertex
+// shader before skinning, so it costs no extra meshes; one clock for everyone. (From costumes/thea, 7 December.)
+const SWAY_T = {value: 0};
+function sway(mesh, amp = .015, speed = 1) {
+  const g = mesh.geometry; g.computeBoundingBox(); const top = g.boundingBox.max.y, h = Math.max(1e-3, top - g.boundingBox.min.y);
+  const m = mesh.material = mesh.material.clone(), prev = m.onBeforeCompile, prevKey = m.customProgramCacheKey?.bind(m);
+  m.onBeforeCompile = (sh, r) => { prev?.call(m, sh, r); sh.uniforms.uSwayT = SWAY_T;
+    sh.vertexShader = "uniform float uSwayT;\n" + sh.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
+      { float s = clamp((${top.toFixed(4)} - position.y) / ${h.toFixed(4)}, 0., 1.); s *= s; float a = ${(amp * h).toFixed(5)} * s, t = uSwayT * ${speed.toFixed(2)};
+        transformed.x += sin(t * 1.1 + position.y * 3.) * a; transformed.z += sin(t * .8 + position.y * 2.3 + 1.7) * a * .7; }`); };
+  m.customProgramCacheKey = () => (prevKey ? prevKey() : "") + `|sway${amp},${top.toFixed(4)},${h.toFixed(4)},${speed}`; // (each cloth its own constants)
+  mesh.onBeforeRender = () => { SWAY_T.value = performance.now() / 1000; };
+  return mesh;
+}
 function theaSheet(p, B, body) {
   const M = sheetMaterials();
   const pin = !!p.clothSet.scene.getObjectByName("thea_drape"); // (the pin's cut: gown, shoulder drape, forearm panels, broad belt)
   const w = pin ? wearSewn(p, [["thea_chiton", pinIvory(), 0], ["thea_belt", gold, 1], ["thea_drape", pinBlue(), 2], ["thea_wing_l", pinBlue(), 2], ["thea_wing_r", pinBlue(), 2]])
     : wearSewn(p, [["thea_chiton", M.silk, 0], ["thea_veil", M.veil, 3], ["thea_straps", gold, 1], ["thea_gauntlets", M.tulle, 2]]);
   p.coverBy = {stand: w.stand.filter(m => /chiton/.test(m.name)), sit: w.sit.filter(m => /chiton/.test(m.name)), legs: [-1, .9 * p.root.scale.y]}; /* (to the floor: her legs, up to the hips) */
+  // the pin's panels flutter from the forearms and the drape and hem stir as she moves (standing only: seated, the hem
+  // lies on the bench and the panels on her lap, and a sway there only pushes them into her legs)
+  if (pin) { const a = w.all; a.thea_wing_l && sway(a.thea_wing_l, .03, 1.1); a.thea_wing_r && sway(a.thea_wing_r, .03, 1.15); a.thea_drape && sway(a.thea_drape, .01, .8); a.thea_chiton && sway(a.thea_chiton, .006, .7); }
   // the gold, measured on her (the tailor's space): a flat strap necklace with seed pendants at the base of the neck,
   // snakes round both upper arms under the sleeves, drops at the ears, the myrtle wreath over the veil, silver chains
   // across the crown under it

@@ -3,7 +3,7 @@
 //
 //   node tools/capture_poses.mjs <id> <out.json> [--port 8791] [--bare]
 // Keys: <clip>:<t> for every standing clip and sittable_<clip>:<t> for the seated ones (on the seated build), eight times
-// each; sittable:0 (the sit clip's first frame) comes first, as sew.py's seated pose. stand=idle:0 names the standing one.
+// each; sittable:0 (the table clip's first frame, as the wedding seats her) comes first, as sew.py's seated pose. stand=idle:0 names the standing one.
 import fs from "node:fs";
 import { launch } from "./cdp.mjs";
 
@@ -39,7 +39,7 @@ try {
     I[12] = -(I[0] * t[0] + I[4] * t[1] + I[8] * t[2]); I[13] = -(I[1] * t[0] + I[5] * t[1] + I[9] * t[2]); I[14] = -(I[2] * t[0] + I[6] * t[1] + I[10] * t[2]); return I; };
   const root = mul(res.rest.Bip01_Pelvis, inv(sitRest.Bip01_Pelvis));
   const carry = P => { const o = {}; for (const [n, M] of Object.entries(P)) o[n] = mul(root, m(M)); return o; };
-  res.poses["sittable:0"] = carry(await b.eval(at("sit", 0))); // (first: sew.py's seated pose)
+  res.poses["sittable:0"] = carry(await b.eval(at("sittable", 0))); // (first: sew.py's seated pose: the table clip, hands on the table, as the wedding seats her)
   for (const [k, d] of Object.entries(dur)) {
     if (!k.startsWith("sit")) continue;
     for (let i = 0; i < N; i++) { const t = +(i / N * d).toFixed(3); res.poses[`sittable_${k}:${t}`] = carry(await b.eval(at(k, t))); }
