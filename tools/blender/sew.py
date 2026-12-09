@@ -34,9 +34,15 @@ while "--reuse" in argv:
 KEEP = {}
 while "--keep" in argv:
     i = argv.index("--keep"); n, f = argv[i + 1].split("=", 1); KEEP[n] = f; del argv[i:i + 2]
+# --pin: Thea in the cut of the costumes-board pin 641481540722610931 (thea_pin below) instead of the model sheet's
+# --stand-only: settle standing and stop (no sitting down), for a first look at the shape
+PIN = "--pin" in argv; STAND_ONLY = "--stand-only" in argv; argv = [a for a in argv if a not in ("--pin", "--stand-only")]
+# PREVIEW_Q=1: a coarse, quick simulation (bigger cloth squares, fewer steps), to judge the shape before a full bake
+PQ = os.environ.get("PREVIEW_Q") == "1"
 WHO, SRC, POSE, OUT = argv[:4]
 PREVIEW = argv[4] if len(argv) > 4 else None
 F_PLACE, F_STAND, F_SIT0, F_SIT1, F_END = 30, 110, 115, 165, 240
+if STAND_ONLY: F_END = F_STAND
 F_VEIL = 40  # (the veil starts once the gown under it has come in to the body)
 bpy.ops.wm.read_factory_settings(use_empty=True)
 sc = bpy.context.scene
@@ -521,6 +527,182 @@ def thea():
     return {"chiton": ch, "veil": ve, "belt_z": belt_z, "apex": apex[0]}
 
 
+# ---------- Thea in the pin's cut (costumes board, 641481540722610931) ----------
+# Looked at on the pin itself: a sleeveless ivory gown, a V neck held by two wide straps at the neck and shoulder, bare
+# arms; a broad gold belt at the high waist; a dusty-blue drape from her left shoulder across the bust to the right hip,
+# where it is caught at the belt and falls to the floor in front of the skirt; and from each forearm a long dusty-blue
+# panel that hangs to the floor (with the arms out they open like wings; with the arms down they fall at her sides).
+def thea_pin():
+    E = .04 if PQ else .025
+    def fabric(d, q):
+        st = dict(d["settings"]); cs = dict(d["collision"])
+        if PQ: st["quality"] = 4; cs["collision_quality"] = 2
+        return {"settings": st, "collision": cs}
+    SHOULDER_TOP = W("clavicle_l").z + .065
+    apex, fold, prof = front_profile()
+    belt_z = apex[0] - .095  # (the pin's belt is broad, its middle at the high waist, a little under the fold of the bust)
+    shoulder_pt = surface_above(W("upperarm_l"), Vector((0, 0, 1)), .1).z
+    log("pin cut: bust point", round(apex[0], 3), "belt", round(belt_z, 3), "shoulder top", round(SHOULDER_TOP, 3), "edge", E)
+
+    # --- the ivory gown: a tube 160 cm round, two panels sewn at the sides below the armholes ---
+    PW, PL = .80, 1.50
+    NU = int(round(PW / E)); NV = int(round(PL / E))
+    BELT_ROW = int(round((shoulder_pt - belt_z + .05) / E))   # shoulder to belt, plus 5 cm drawn up through it (more hid the belt)
+    ARMHOLE = int(round(.26 / E))
+    RX = .19; ry = .2
+    for _ in range(60):
+        P = math.pi * (3 * (RX + ry) - math.sqrt((3 * RX + ry) * (RX + 3 * ry))); ry += (2 * PW - P) / 6.3
+    fine = [(RX * math.cos(-a), CY + ry * math.sin(-a)) for a in np.linspace(0, math.tau, 4001)]
+    cum = [0.0]
+    for i in range(1, len(fine)): cum.append(cum[-1] + math.dist(fine[i], fine[i - 1]))
+    cum = np.array(cum) * (2 * PW / cum[-1])
+    def ring_at(s_):
+        s_ %= 2 * PW; i = int(np.searchsorted(cum, s_)); i = max(1, min(i, len(cum) - 1)); t = (s_ - cum[i - 1]) / (cum[i] - cum[i - 1] + 1e-9)
+        return fine[i - 1][0] + (fine[i][0] - fine[i - 1][0]) * t, fine[i - 1][1] + (fine[i][1] - fine[i - 1][1]) * t
+    z_top = SHOULDER_TOP + .03
+    verts, index = [], {}
+    def vid(panel, i, j):
+        if j > ARMHOLE:
+            if panel == 1 and i == 0: return vid(0, NU, j)
+            if panel == 1 and i == NU: return vid(0, 0, j)
+        key = (panel, i, j)
+        if key not in index:
+            s_ = panel * PW + i * E
+            x, y = ring_at(s_ + ((.004 if i == 0 else -.004) if j <= ARMHOLE and i in (0, NU) else 0))
+            index[key] = len(verts); verts.append((x, y, z_top - j * E))
+        return index[key]
+    # the V neck: in front to between the breasts, behind to the shoulder blades
+    VD = {0: z_top - (apex[0] + .03), 1: z_top - (apex[0] + .09)}
+    def in_v(panel, i, j):
+        u = abs((i + .5) * E - PW / 2)
+        if u > .28 and (j + .5) * E < ARMHOLE * E * min(1, ((u - .28) / .06) ** .5): return True  # (the armholes cut out past the straps: bare arms, no cap sleeves)
+        return (j + .5) * E < VD[panel] * (1 - u / .13)
+    faces, fuv = [], []
+    for panel in (0, 1):
+        for j in range(NV):
+            for i in range(NU):
+                if in_v(panel, i, j): continue
+                c = ((i, j), (i + 1, j), (i + 1, j + 1), (i, j + 1))
+                faces.append(tuple(vid(panel, a, b) for a, b in c)); fuv.append([(panel * PW + a * E, 1 - b * E / PL) for a, b in c])
+    used = sorted({v for f in faces for v in f}); remap = {o: n for n, o in enumerate(used)}
+    verts = [verts[o] for o in used]; faces = [tuple(remap[v] for v in f) for f in faces]
+    for k in list(index):
+        if index[k] in remap: index[k] = remap[index[k]]
+        else: del index[k]
+    ch = grid_object("chiton", verts, faces, fuv)
+    # the straps: the top edge pinned from the neck to just short of the shoulder point (14, 20, 26 cm from the middle),
+    # front and back to the same points, so the arms come out bare
+    goals, pinned = {}, set()
+    neck_r = max(abs(p.x) for p in contour(W("neck_01").z + .04, 48, 0))
+    for side in (1, -1):
+        s = "l" if side > 0 else "r"; sh = W("upperarm_" + s)
+        for c, f in ((.14, 0.0), (.20, .5), (.26, .85)):
+            x = side * (neck_r + .01 + f * (abs(sh.x) - neck_r - .03))
+            p = surface_above(Vector((x, CY + (sh.y - CY) * f, SHOULDER_TOP - .02)), Vector((0, 0, 1)), .12)
+            loc, nrm = nearest_body(p); g = loc + nrm * .005
+            for panel in (0, 1):
+                i = int(round((PW / 2 - side * c) / E)) if panel == 0 else int(round((PW / 2 + side * c) / E))
+                k = index.get((panel, i, 0))
+                if k is not None: goals[k] = g; pinned.add(k)
+    for panel, z, d in ((0, apex[0] + .03, Vector((0, 1, 0))), (1, apex[0] + .09, Vector((0, -1, 0)))):
+        q = BODY_BVH.ray_cast(Vector((0, CY, z)) - d * .4, d, .8)[0]
+        k = index.get((panel, NU // 2, int(round(VD[panel] / E))))
+        if q is not None and k is not None:
+            loc, nrm = nearest_body(q); goals[k] = loc + nrm * .005; pinned.add(k)
+    # the belt: that row gathered round the waist in pleats, every point held
+    ring = contour(belt_z, 720)
+    L = perimeter(ring); n = 2 * NU; h = L / n; depth = math.sqrt(max(0, E * E - h * h))
+    cum_r = [0.0]
+    for i in range(1, len(ring) + 1): cum_r.append(cum_r[-1] + (ring[i % len(ring)] - ring[i - 1]).length)
+    def ring_pt(s_):
+        s_ %= L; i = int(np.searchsorted(cum_r, s_)); i = max(1, min(i, len(ring))); t = (s_ - cum_r[i - 1]) / (cum_r[i] - cum_r[i - 1] + 1e-9)
+        return ring[i - 1].lerp(ring[i % len(ring)], t)
+    s0 = cum_r[min(range(len(ring)), key=lambda i: (ring[i] - Vector((1, CY, belt_z))).length)]
+    for panel in (0, 1):
+        for i in range(NU + 1):
+            k = index.get((panel, i, BELT_ROW))
+            if k is None or k in goals: continue
+            m = panel * NU + i; p = ring_pt(s0 - m * h)
+            out = (p - Vector((0, CY, belt_z))); out.z = 0; out.normalize()
+            goals[k] = p + out * (.003 + (depth if m % 2 else 0)); pinned.add(k)
+    log("gown", len(verts), "verts; belt round", round(L, 3), "pins", len(pinned), "belt row", BELT_ROW)
+    silk = fabric({"settings": dict(quality=8, mass=.30, air_damping=1.5, tension_stiffness=8, compression_stiffness=8, shear_stiffness=5, bending_stiffness=.05,
+                                    tension_damping=5, compression_damping=5, shear_damping=5, bending_damping=.5),
+                   "collision": dict(collision_quality=3, distance_min=.004, use_self_collision=True, self_distance_min=.004, self_friction=5, friction=8)}, 0)
+    pw = weights_from_body([goals[k] for k in sorted(goals)]); gw = dict(zip(sorted(goals), pw))
+    cloth_on(ch, pinned, goals, silk, [normalize(gw.get(i, {"spine_03": 1.0})) for i in range(len(verts))])
+    ch.modifiers.new("col", "COLLISION"); ch.collision.thickness_outer = .003; ch.collision.thickness_inner = .002; ch.collision.cloth_friction = 2
+
+    chiffon = fabric({"settings": dict(quality=8, mass=.12, air_damping=2.5, tension_stiffness=10, compression_stiffness=10, shear_stiffness=6, bending_stiffness=.05,
+                                       tension_damping=5, compression_damping=5, shear_damping=5, bending_damping=.5),
+                      "collision": dict(collision_quality=3, distance_min=.005, use_self_collision=not PQ, self_distance_min=.004, self_friction=3, friction=5)}, 0)
+    def front_of(x, z, gap):
+        hit = BODY_BVH.ray_cast(Vector((x, CY - .6, z)), Vector((0, 1, 0)), 1.2)[0]
+        return (hit.y if hit is not None else CY - .15) - gap
+
+    # --- the blue drape: 80 cm wide, from the left shoulder across the bust to the right hip, then to the floor ---
+    DW = .80
+    shL = W("upperarm_l"); p0 = surface_above(Vector((shL.x * .62, CY + (shL.y - CY) * .6, SHOULDER_TOP)), Vector((0, 0, 1)), .12)
+    hipx = -max(abs(p.x) for p in ring if abs(p.y - CY) < .03) + .03
+    p1 = Vector((hipx, front_of(hipx, belt_z - .015, 0), belt_z - .015))
+    p2 = Vector((hipx - .02, 0, .03))
+    seg1 = (p1 - p0).length; DL = seg1 + (p1.z - p2.z) + .06
+    NX = int(round(DW / E)); NL = int(round(DL / E))
+    d1 = Vector((p1.x - p0.x, 0, p1.z - p0.z)).normalized(); a1 = Vector((d1.z, 0, -d1.x))
+    if a1.x > 0: a1 = -a1
+    dv, dverts, duv = [], [], []
+    for j in range(NL + 1):
+        sj = j * E
+        if sj <= seg1: c = p0.lerp(p1, sj / seg1); a = a1
+        else: c = Vector((p1.x, 0, p1.z - (sj - seg1))); t = ss(0, .25, sj - seg1); a = a1.lerp(Vector((-1, 0, 0)), t).normalized()
+        for i in range(NX + 1):
+            w = -DW / 2 + i * E; q = c + a * w
+            q.y = CY - .42  # (a flat sheet clear in front of the gown's starting tube; the pins draw it onto her)
+            dverts.append(tuple(q)); duv.append((i * E / DW, 1 - sj / DL))
+    dfaces = [(j * (NX + 1) + i, j * (NX + 1) + i + 1, (j + 1) * (NX + 1) + i + 1, (j + 1) * (NX + 1) + i) for j in range(NL) for i in range(NX)]
+    dr = grid_object("drape", dverts, dfaces, duv)
+    dgoals, dpinned = {}, set()
+    # gathered at the shoulder into a clasp 9 cm long, front to back, on top of the gown's strap
+    for i in range(NX + 1):
+        t = i / NX; q = Vector((p0.x, p0.y - .045 + .09 * t, p0.z + .05))
+        q = surface_above(q, Vector((0, 0, 1)), .12); loc, nrm = nearest_body(q); dgoals[i] = loc + nrm * .016; dpinned.add(i)
+    # caught at the right hip on the belt, gathered into 10 cm
+    jh = int(round(seg1 / E))
+    for i in range(NX + 1):
+        t = i / NX; x = hipx + .05 - .10 * t
+        g = Vector((x, front_of(x, belt_z - .015, .018), belt_z - .015)); k = jh * (NX + 1) + i; dgoals[k] = g; dpinned.add(k)
+    log("drape", len(dverts), "verts; shoulder", tuple(round(x, 3) for x in p0), "hip", tuple(round(x, 3) for x in p1), "length", round(DL, 2))
+    dwt = weights_from_body([dgoals.get(k, Vector(dverts[k])) for k in range(len(dverts))])
+    cloth_on(dr, dpinned, dgoals, chiffon, [normalize(w) for w in dwt], start=31)
+
+    # --- the panels from the forearms: 55 cm wide, gathered along the forearm from below the elbow to the wrist ---
+    wings = []
+    WW, WL = .55, 1.05
+    for side in (1, -1):
+        s = "l" if side > 0 else "r"; el, wr = W("lowerarm_" + s), W("hand_" + s)
+        axis = (wr - el).normalized(); mid = el.lerp(wr, .55)
+        NX = int(round(WW / E)); NL = int(round(WL / E))
+        wv, wuv = [], []
+        for j in range(NL + 1):
+            for i in range(NX + 1):
+                q = mid + axis * (-WW / 2 + i * E) + Vector((0, .01, -.03 - j * E))
+                wv.append(tuple(q)); wuv.append((i * E / WW, 1 - j * E / WL))
+        wf = [(j * (NX + 1) + i, j * (NX + 1) + i + 1, (j + 1) * (NX + 1) + i + 1, (j + 1) * (NX + 1) + i) for j in range(NL) for i in range(NX)]
+        wg = grid_object("wing_" + s, wv, wf, wuv)
+        wgoals, wpinned = {}, set()
+        for i in range(NX + 1):
+            t = i / NX; p = el.lerp(wr, .12 + .80 * t)
+            hit = BODY_BVH.ray_cast(p - Vector((0, 0, .12)), Vector((0, 0, 1)), .24)[0]   # the underside of the forearm (held out at rest)
+            g = (hit if hit is not None else p - Vector((0, 0, .03))) - Vector((0, 0, .006))
+            wgoals[i] = g; wpinned.add(i)
+        wwt = weights_from_body([wgoals.get(k, Vector(wv[k])) for k in range(len(wv))])
+        wwt = [normalize({("lowerarm_" + s): 1.0}) if k in wpinned else normalize(w) for k, w in enumerate(wwt)]
+        cloth_on(wg, wpinned, wgoals, chiffon, wwt, start=31)
+        wings.append(wg)
+        log("panel", s, len(wv), "verts from elbow", tuple(round(x, 3) for x in el), "to wrist", tuple(round(x, 3) for x in wr))
+    return {"chiton": ch, "drape": dr, "wing_l": wings[0], "wing_r": wings[1], "belt_z": belt_z, "apex": apex[0]}
+
+
 # ---------- Mikon: the long Doric chiton, belted under the belly, and his one good himation ----------
 def mikon():
     # where the belt goes: under the belly, where the front falls back in under its roundest point
@@ -671,13 +853,24 @@ def preview(objs, tag, frame):
     if cam.name not in sc.collection.objects: sc.collection.objects.link(cam)
     sc.camera = cam; cam.data.lens = 50
     body.color = (.85, .7, .62, 1)
-    for o in objs: o.color = (.95, .9, .78, 1) if "chiton" in o.name else (.25, .22, .2, 1) if "himation" in o.name else (.95, .65, .2, 1)
+    for o in objs:
+        for p_ in o.data.polygons: p_.use_smooth = True
+    for o in objs: o.color = (.95, .9, .78, 1) if "chiton" in o.name else (.25, .22, .2, 1) if "himation" in o.name else (.55, .72, .74, 1) if ("drape" in o.name or "wing" in o.name) else (.95, .65, .2, 1)
+    if PIN and "belt_z" in G and not any(o.name == "belt_preview" for o in sc.objects):
+        # (a plain gold band where the belt goes, for the preview only; the real belt is made in finish_cloth.py)
+        ring = contour(G["belt_z"], 96); bm = bmesh.new(); vs = []
+        for p in ring:
+            o_ = (p - Vector((0, CY, p.z))); o_.z = 0; o_.normalize(); q = p + o_ * .028
+            vs.append((bm.verts.new(q - Vector((0, 0, .04))), bm.verts.new(q + Vector((0, 0, .04)))))
+        for k in range(len(vs)): a, b = vs[k - 1], vs[k]; bm.faces.new((a[0], b[0], b[1], a[1]))
+        me = bpy.data.meshes.new("belt_preview"); bm.to_mesh(me); bm.free(); bo = bpy.data.objects.new("belt_preview", me); sc.collection.objects.link(bo)
+        bo.color = (.85, .62, .18, 1)
     for t, pos in (("front", (0, -4.2, .9)), ("side", (4.2, 0, .9)), ("back", (0, 4.2, .9))):
         cam.location = pos; d = Vector((0, 0, .85)) - Vector(pos); cam.rotation_euler = d.to_track_quat("-Z", "Y").to_euler()
         sc.render.filepath = "%s_%s_%s.png" % (PREVIEW, tag, t); bpy.ops.render.render(write_still=True)
 
-G = {"thea": thea, "mikon": mikon}[WHO]()
-cloths = [G["chiton"], G["veil"]] if WHO == "thea" else [G["chiton"], G["himation"]]
+G = (thea_pin if PIN else {"thea": thea, "mikon": mikon}[WHO])()
+cloths = [G["chiton"], G["drape"], G["wing_l"], G["wing_r"]] if PIN else [G["chiton"], G["veil"]] if WHO == "thea" else [G["chiton"], G["himation"]]
 if DRY:
     if PREVIEW:
         sc.frame_set(F_PLACE)
@@ -719,11 +912,12 @@ for o in cloths:
         with bpy.data.libraries.load(KEEP[o.name], link=False) as (src, dst): dst.objects = [o.name + "_stand", o.name + "_sit"]
         for x in dst.objects: sc.collection.objects.link(x); snaps.append(x)
         continue
-    snaps.append(snapshot(o, F_STAND, o.name + "_stand")); snaps.append(snapshot(o, F_END, o.name + "_sit"))
+    snaps.append(snapshot(o, F_STAND, o.name + "_stand"))
+    if not STAND_ONLY: snaps.append(snapshot(o, F_END, o.name + "_sit"))
 if PREVIEW:
     for o in cloths + [body_col, hair_col]:
         if o: o.hide_render = True
-    for f, tag in ((F_STAND, "stand"), (F_END, "sit")):
+    for f, tag in ((F_STAND, "stand"),) + (() if STAND_ONLY else ((F_END, "sit"),)):
         show = [x for x in snaps if x.name.endswith(tag)]
         for x in snaps: x.hide_render = x not in show
         preview(show, tag, f)
