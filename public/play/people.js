@@ -878,7 +878,8 @@ function coverMask(person, parts) {
       if (aw > .2) continue;
       let uw = 0; for (let c = 0; c < 4; c++) if (upB[comp(si, i, c)]) uw += comp(sw, i, c);
       o.getVertexPosition(i, p); p.applyMatrix4(o.matrixWorld); nn.fromBufferAttribute(N, i).applyMatrix3(nm).normalize();
-      for (let k = 0; k < 2; k++) C[i * 2 + k] = meets(sets[k], p, nn, uw > .3 ? .035 : REACH) ? 1 : 0;
+      p.addScaledVector(nn, -.02); // (looked for from 2 cm inside the skin: thinned cloth over a curve, the bust above all, cuts a little inside it and must still count)
+      for (let k = 0; k < 2; k++) C[i * 2 + k] = meets(sets[k], p, nn, (uw > .3 ? .035 : REACH) + .02) ? 1 : 0;
       // a skirt to the floor covers the legs whole, standing (a ray from inside a thigh can graze past the cloth)
       if (person.coverBy.legs) { let lw = 0; for (let c = 0; c < 4; c++) if (legB[comp(si, i, c)]) lw += comp(sw, i, c); if (lw > .5 && p.y > person.coverBy.legs[0] && p.y < person.coverBy.legs[1]) C[i * 2] = 1; }
     }
@@ -901,9 +902,23 @@ function goldWreath(rx, rz, {leaves = 64, wire = .0016} = {}) {
   return mergeGeometries(geos.map(g => g.index ? g.toNonIndexed() : g));
 }
 const goldLeaf = Object.assign(gold.clone(), {side: THREE.DoubleSide});
+// the pin's dusty blue (costumes board 641481540722610931): a soft silk chiffon, a little sheer, a cool sheen in its folds
+let PIN_BLUE = null;
+function pinBlue() {
+  return PIN_BLUE || (PIN_BLUE = new THREE.MeshPhysicalMaterial({name: "chiffon", color: 0x76a3c6, /* (bluer than the pin's #9cc0c4: the hall's warm light turns it sage) */ transparent: true, opacity: .9, depthWrite: true, side: THREE.DoubleSide,
+    roughness: .55, sheen: 1, sheenRoughness: .4, sheenColor: new THREE.Color(0xd8eef0), specularIntensity: .35}));
+}
+// the pin's ivory: plain and soft, whiter than the sheet's charmeuse (under the candles the glossy one read as bare skin)
+let PIN_IVORY = null;
+function pinIvory() {
+  return PIN_IVORY || (PIN_IVORY = new THREE.MeshPhysicalMaterial({name: "ivory", color: 0xf3eee6, roughness: .62, sheen: .6, sheenRoughness: .5,
+    sheenColor: new THREE.Color(0xffffff), specularIntensity: .25, normalMap: bodicePleats(.86, .76), normalScale: new THREE.Vector2(.2, .2), side: THREE.DoubleSide}));
+}
 function theaSheet(p, B, body) {
   const M = sheetMaterials();
-  const w = wearSewn(p, [["thea_chiton", M.silk, 0], ["thea_veil", M.veil, 3], ["thea_straps", gold, 1], ["thea_gauntlets", M.tulle, 2]]);
+  const pin = !!p.clothSet.scene.getObjectByName("thea_drape"); // (the pin's cut: gown, shoulder drape, forearm panels, broad belt)
+  const w = pin ? wearSewn(p, [["thea_chiton", pinIvory(), 0], ["thea_belt", gold, 1], ["thea_drape", pinBlue(), 2], ["thea_wing_l", pinBlue(), 2], ["thea_wing_r", pinBlue(), 2]])
+    : wearSewn(p, [["thea_chiton", M.silk, 0], ["thea_veil", M.veil, 3], ["thea_straps", gold, 1], ["thea_gauntlets", M.tulle, 2]]);
   p.coverBy = {stand: w.stand.filter(m => /chiton/.test(m.name)), sit: w.sit.filter(m => /chiton/.test(m.name)), legs: [-1, .9 * p.root.scale.y]}; /* (to the floor: her legs, up to the hips) */
   // the gold, measured on her (the tailor's space): a flat strap necklace with seed pendants at the base of the neck,
   // snakes round both upper arms under the sleeves, drops at the ears, the myrtle wreath over the veil, silver chains
@@ -928,6 +943,14 @@ function theaSheet(p, B, body) {
     for (let i = 0; i < P.length; i += 3) if (Math.abs(P[i + 1] - y) < .01) { xs.push(Math.abs(P[i] - cx)); zs.push(Math.abs(P[i + 2] - cz)); }
     const pct = (a, q) => (a.sort((m, k) => m - k), a[Math.floor(a.length * q)] || .09);
     const rx = pct(xs, .97), rz = pct(zs, .97);
+    if (pin) { // the pin's slim gold band, set in the hair and tipped down toward the brow (no veil, no chains)
+      // (fitted to the middle of the hair's outline at that height, not its average point: the knot and the swept side
+      // pull the average off centre, and the band stood out on one side like a halo)
+      const yb = y - .03; let x0 = 9, x1 = -9, z0 = 9, z1 = -9;
+      for (let i = 0; i < P.length; i += 3) if (Math.abs(P[i + 1] - yb) < .008) { x0 = Math.min(x0, P[i]); x1 = Math.max(x1, P[i]); z0 = Math.min(z0, P[i + 2]); z1 = Math.max(z1, P[i + 2]); }
+      if (x1 < x0) { x0 = cx - rx; x1 = cx + rx; z0 = cz - rz; z1 = cz + rz; }
+      const band = new THREE.Mesh(goldWreath((x1 - x0) / 2 + .002, (z1 - z0) / 2 + .002, {leaves: 22, wire: .0022}), goldLeaf); band.userData.fitted = true;
+      mount(p, "Head", band, new THREE.Vector3((x0 + x1) / 2, yb, (z0 + z1) / 2), [-.18, 0, 0]); return; }
     const wr = new THREE.Mesh(goldWreath(rx + .008, rz + .008), goldLeaf); wr.userData.fitted = true;
     mount(p, "Head", wr, new THREE.Vector3(cx, y, cz), [-.1, 0, 0]);
     const silver = new THREE.MeshStandardMaterial({color: 0xc9cbcf, roughness: .25, metalness: 1}), geos = [];

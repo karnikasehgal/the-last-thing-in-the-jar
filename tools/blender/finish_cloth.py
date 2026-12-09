@@ -9,7 +9,7 @@
 # follows a hand. A seated garment takes its weights from the body as it sits and is carried back to the rest pose
 # through them (so standing and seated garments bind to the same skeleton; the game shows the one that fits the clip).
 # The rigid parts are made here too: straps and belt laid on the settled cloth, sheer sleeves cut from the skin.
-import bpy, bmesh, sys, math
+import bpy, bmesh, sys, math, os
 from mathutils import Vector, Matrix
 from mathutils.bvhtree import BVHTree
 
@@ -497,6 +497,216 @@ def thea():
     garments.append(finish(sl, "thea_gauntlets"))
     return garments
 
+# ---------- Thea in the pin's cut (sew.py --pin): the gown, the shoulder drape, the forearm panels, a broad gold belt ----------
+def thea_pin():
+    belt_z = sc["sew_belt_z"]
+    names = ("chiton", "drape", "wing_l", "wing_r")
+    ST = {n: bpy.data.objects[n + "_stand"] for n in names}; SI = {n: bpy.data.objects[n + "_sit"] for n in names}
+    pelvis_z = W("pelvis").z
+    CY = W("spine_02").y
+    horiz = lambda p: Vector((p.x, p.y - CY, 0)).normalized() if abs(p.x) + abs(p.y - CY) > 1e-4 else Vector((0, -1, 0))
+    def gown_rule(p, acc, d):
+        # below the belt no hand or arm moves it; from the hips down it hangs more and more from the pelvis
+        if p.z < belt_z + .01: acc = {k: x for k, x in acc.items() if not k.startswith(ARMS)}
+        if not acc: return None
+        if p.z < pelvis_z:
+            t = min(1, (pelvis_z - p.z) / .3) * .45; acc = {k: x * (1 - t) for k, x in acc.items()}; acc["pelvis"] = acc.get("pelvis", 0) + t
+        return acc
+    def drape_rule(p, acc, d):
+        # on the shoulder and across the bust, the skin under it (never an arm); below the hip it hangs from the pelvis
+        acc = {k: x for k, x in acc.items() if not k.startswith(ARMS) and not k.startswith(("calf_", "foot_", "ball_"))}
+        if not acc: return None
+        if p.z < belt_z:
+            t = ss(belt_z, belt_z - .35, p.z) * .7; acc = {k: x * (1 - t) for k, x in acc.items()}; acc["pelvis"] = acc.get("pelvis", 0) + t
+        return acc
+    def wing_rule(side, top_z, low_z):
+        # the top on the forearm it hangs from, fading down the panel to the pelvis: the arm carries it, the hem trails
+        def r(p, acc, d):
+            t = ss(top_z, low_z, p.z)
+            return {"lowerarm_" + side: (1 - t) * .85, "upperarm_" + side: (1 - t) * .15, "pelvis": t}
+        return r
+    def wing_span(o):
+        zs = [v.co.z for v in o.data.vertices]; return max(zs), min(zs)
+    if sc.get("sew_standpose"):
+        # settled with the arms down (her idle): carried back to the rest pose through weights taken in that pose
+        ID, ID_BVH = posed_body(F_STAND)
+        for n, rule in (("chiton", gown_rule), ("drape", drape_rule)):
+            Wp = bind(ST[n], ID, ID_BVH, rule, smooth_it=2); unpose(ST[n], Wp, F_STAND)
+        for s_ in "lr":
+            o = ST["wing_" + s_]; top, low = wing_span(o)
+            Wp = bind(o, ID, ID_BVH, wing_rule(s_, top - .05, top - .45), smooth_it=2); unpose(o, Wp, F_STAND)
+        bpy.data.objects.remove(ID)
+        log("standing pieces carried from the idle pose to rest")
+    # seated: the bodice is the standing one carried into the seated pose (the simulated one crumples as she bends);
+    # from the hips down, the seated simulation, which drapes over the lap; blended across the hips
+    sc.frame_set(F_SIT); bpy.context.view_layer.update()
+    S = {pb.name: arm.matrix_world @ pb.matrix @ arm.data.bones[pb.name].matrix_local.inverted() @ arm.matrix_world.inverted() for pb in arm.pose.bones}
+    sit_belt = (arm.matrix_world @ arm.pose.bones["pelvis"].head).z + belt_z - pelvis_z
+    sc.frame_set(1)
+    if len(ST["chiton"].data.vertices) == len(SI["chiton"].data.vertices):
+        for v_st, v_si in zip(ST["chiton"].data.vertices, SI["chiton"].data.vertices):
+            f = ss(pelvis_z + .03, belt_z - .03, v_st.co.z)
+            if f <= 0: continue
+            acc, d = skin_weights(v_st.co, REST, REST_BVH); acc = normalize(gown_rule(v_st.co, acc, d) or gown_rule(v_st.co, trunk_weights(v_st.co, REST), d))
+            M = Matrix(((0, 0, 0, 0),) * 4)
+            for k, x in acc.items(): M = M + S[k] * x
+            v_si.co = v_si.co.lerp(M @ v_st.co, f)
+    for n in names:
+        smooth(ST[n], .25, 2); smooth(SI[n], .25, 2)
+        log(n, "cleared standing", clear_of(ST[n], REST_BVH, .004), "seated", clear_of(SI[n], SIT_BVH, .004))
+    # the bench under the hips (36 cm deep, its top 48.5 cm up): nothing seated passes into it
+    for n in names:
+        for v in SI[n].data.vertices:
+            p = v.co
+            if -.18 < p.y < .18 and p.z < .487:
+                if p.z > .44: p.z = .487
+                elif p.y > 0: p.y = .182
+                else: p.y = -.182
+    for o in list(ST.values()) + list(SI.values()): edge_band(o)
+    # the arms where the clips put them: out of the skirt and the drape (the panels hang from the arms: not pushed)
+    if POSES:
+        global CAP; CAP = arm_radii(); log("arm radii", [round(r, 3) for r in CAP])
+        keys = list(json.load(open(POSES))["poses"])
+        st_caps = arm_capsules([k for k in keys if not k.startswith("sit")], "rest"); si_caps = arm_capsules([k for k in keys if k.startswith(SEATED_CLIPS)], "posed")
+        RT, STB = trunk_bvh(REST), trunk_bvh(SIT)
+        for o, caps, bvh, tb in ((ST["chiton"], st_caps, REST_BVH, RT), (ST["drape"], st_caps, REST_BVH, RT), (SI["chiton"], si_caps, SIT_BVH, STB), (SI["drape"], si_caps, SIT_BVH, STB)):
+            n = keep_arms_out(o, caps, lambda p: False, tb)
+            if n: relax(o, o["moved"], bvh)
+            log(o.name, "moved out of the arms' way:", n, "then cleared", clear_of(o, bvh, .004))
+    # the drape and panels kept clear of the gown under them
+    for gown, bb, outer in ((ST["chiton"], REST_BVH, [ST["drape"], ST["wing_l"], ST["wing_r"]]), (SI["chiton"], SIT_BVH, [SI["drape"], SI["wing_l"], SI["wing_r"]])):
+        cb = BVHTree.FromObject(gown, bpy.context.evaluated_depsgraph_get())
+        for vo in outer:
+            n = 0
+            for v in vo.data.vertices:
+                loc, nrm, fi, d = cb.find_nearest(v.co)
+                if loc is None or d > .02: continue
+                bl = bb.find_nearest(loc); out = (loc - bl[0]).normalized() if bl[0] is not None else nrm
+                if nrm.dot(out) < 0: nrm = -nrm
+                s_ = (v.co - loc).dot(nrm)
+                if s_ < .004: v.co = v.co + nrm * (.004 - s_); n += 1
+            log(vo.name, "cleared of the gown", n)
+    # within budget (one of standing or seated drawn at a time): the gown half, the drape a quarter, each panel an eighth
+    share = {"chiton": .5, "drape": .26, "wing_l": .1, "wing_r": .1}
+    for n in names:
+        thin(ST[n], budget * share[n]); thin(SI[n], budget * share[n])
+        clear_of(ST[n], REST_BVH, .004); clear_of(SI[n], SIT_BVH, .004)
+    # the bodice and the drape over it further off the skin than the rest: the V neck leaves the breast's skin drawn
+    # round its edge, and 4 mm of silk over it showed the skin through as she breathed and walked
+    # (measured from the torso as well as from the nearest skin: by the armpit the nearest skin is the upper arm's, and
+    # cloth clear of the arm was left inside the side of the breast)
+    TB = {REST.name: trunk_bvh(REST), SIT.name: trunk_bvh(SIT)}
+    for objs, bvh, tb, bz in (((ST["chiton"], ST["drape"]), REST_BVH, TB[REST.name], belt_z), ((SI["chiton"], SI["drape"]), SIT_BVH, TB[SIT.name], sit_belt)):
+        for o, gap in zip(objs, (.011, .02)):
+            for v in o.data.vertices:
+                if v.co.z < bz - .01: continue
+                for b in ((bvh, tb) if os.environ.get("TUCK") else (bvh,)):
+                    loc, nrm, fi, d = b.find_nearest(v.co)
+                    if loc is not None and d < .04 and (v.co - loc).dot(nrm) < gap: v.co = loc + nrm * gap
+    # the gown tucked under the drape wherever the drape lies over it (above the belt): the clasp gathered the strap
+    # into spiky folds during the simulation, and they stood out through the drape at the shoulder. A gown point that
+    # is less than 12 mm under the drape over it is pulled 12 mm under (never nearer the skin than 4 mm: both are
+    # thinned to flat facets, which over the bust's curve cut a few millimetres into whatever lies just under them); points
+    # beside the drape (its nearest point on the drape's edge, off to one side) are left alone
+    # (off by default, TUCK=1 to try: it cleans the bust in a close-up but left the bodice blotchy at the game's distance)
+    for gown, drape, bvh, bz in ((ST["chiton"], ST["drape"], TB[REST.name], belt_z), (SI["chiton"], SI["drape"], TB[SIT.name], sit_belt)) if os.environ.get("TUCK") else ():
+        db = BVHTree.FromObject(drape, bpy.context.evaluated_depsgraph_get()); n = 0
+        for v in gown.data.vertices:
+            if v.co.z < bz - .01: continue
+            loc, nrm, fi, d = db.find_nearest(v.co)
+            if loc is None or d > .05: continue
+            sk = bvh.find_nearest(loc)
+            if sk[0] is None: continue
+            out = (loc - sk[0]).normalized()
+            if nrm.dot(out) < 0: nrm = -nrm
+            off = v.co - loc; s_ = off.dot(nrm)
+            if s_ < -.012 or (off - nrm * s_).length > .6 * abs(s_) + .006: continue
+            q = loc - nrm * .012; sq = bvh.find_nearest(q)
+            if sq[0] is not None and (q - sq[0]).dot(sq[1]) < .004: q = sq[0] + sq[1] * .004
+            v.co = q; n += 1
+        log(gown.name, "tucked under the drape", n)
+        # and where the drape lies too near the skin for that, the drape lifted 8 mm clear of the gown instead
+        gb = BVHTree.FromObject(gown, bpy.context.evaluated_depsgraph_get()); m = 0
+        for v in drape.data.vertices:
+            if v.co.z < bz - .03: continue
+            loc, nrm, fi, d = gb.find_nearest(v.co)
+            if loc is None or d > .03: continue
+            sk = bvh.find_nearest(loc); out = (loc - sk[0]).normalized() if sk[0] is not None else nrm
+            if nrm.dot(out) < 0: nrm = -nrm
+            s_ = (v.co - loc).dot(nrm)
+            if s_ < .008: v.co = v.co + nrm * (.008 - s_); m += 1
+        smooth(drape, .2, 1); log(drape.name, "lifted clear of the gown", m)
+        # and the gown under the drape above the belt cut away: it can't be seen there, and its thinned facets kept
+        # finding a way out through the drape's. A gown point is under it when a ray out from the skin through it meets
+        # the drape within 5 cm; a ring of points in from the drape's edge is kept, so no edge shows a gap
+        db = BVHTree.FromObject(drape, bpy.context.evaluated_depsgraph_get())
+        under = []
+        for v in gown.data.vertices:
+            if v.co.z < bz + .045: under.append(False); continue
+            sk = bvh.find_nearest(v.co); out = (v.co - sk[0]).normalized() if sk[0] is not None else Vector((0, -1, 0))
+            hit = db.ray_cast(v.co - out * .01, out, .06); under.append(hit[0] is not None)
+        nb = neighbours(gown); log(gown.name, "points under the drape", sum(under))
+        for _ in range(1): under = [u and all(under[j] for j in nb[i]) for i, u in enumerate(under)]
+        log(gown.name, "less one ring in from its edge", sum(under))
+        bm = bmesh.new(); bm.from_mesh(gown.data); bm.verts.ensure_lookup_table()
+        cut = [f for f in bm.faces if all(under[v.index] for v in f.verts)]
+        bmesh.ops.delete(bm, geom=cut, context="FACES_ONLY")
+        bmesh.ops.delete(bm, geom=[v for v in bm.verts if not v.link_faces], context="VERTS")
+        bm.to_mesh(gown.data); bm.free(); log(gown.name, "cut away under the drape", len(cut), "faces")
+    # weights for the game. Over the bodice the drape takes the gown's own weights (the gown under it moves partly with
+    # the shoulder and the arm, the drape by its rule only with the body: as her arms came down into her stance the gown
+    # swung out through the drape at the shoulder); fading back to its own rule 1.5 to 4 cm off the gown and at the belt
+    def share(drape, Wd, gown, Wg, bz):
+        if not os.environ.get("SHARE"): return Wd  # (off by default, SHARE=1 to try: the drape crumpled with the gown at the shoulder)
+        gb = BVHTree.FromObject(gown, bpy.context.evaluated_depsgraph_get()); n = 0
+        for i, v in enumerate(drape.data.vertices):
+            t = ss(bz - .02, bz + .02, v.co.z)
+            if t <= 0: continue
+            loc, nrm, fi, d = gb.find_nearest(v.co)
+            if loc is None or d > .04: continue
+            t *= ss(.04, .015, d)
+            poly = gown.data.polygons[fi]; ws = [1 / ((loc - gown.data.vertices[j].co).length + 1e-4) for j in poly.vertices]; tw = sum(ws)
+            acc = {k: x * (1 - t) for k, x in Wd[i].items()}
+            for j, w in zip(poly.vertices, ws):
+                for k, x in Wg[j].items(): acc[k] = acc.get(k, 0) + x * t * w / tw
+            Wd[i] = normalize(acc); n += 1
+        set_weights(drape, Wd); log(drape.name, "shares the gown's weights at", n, "points"); return Wd
+    Wg = bind(ST["chiton"], REST, REST_BVH, gown_rule)
+    share(ST["drape"], bind(ST["drape"], REST, REST_BVH, drape_rule), ST["chiton"], Wg, belt_z)
+    Wgs = bind(SI["chiton"], SIT, SIT_BVH, gown_rule)
+    Wds = share(SI["drape"], bind(SI["drape"], SIT, SIT_BVH, drape_rule), SI["chiton"], Wgs, sit_belt)
+    unpose(SI["chiton"], Wgs); unpose(SI["drape"], Wds)
+    sc.frame_set(F_SIT); bpy.context.view_layer.update()
+    for s_ in "lr":
+        o = ST["wing_" + s_]; top, low = wing_span(o); bind(o, REST, REST_BVH, wing_rule(s_, top - .05, top - .45))
+        o = SI["wing_" + s_]; top, low = wing_span(o); Wsi = bind(o, SIT, SIT_BVH, wing_rule(s_, top - .05, top - .45)); unpose(o, Wsi)
+    sc.frame_set(1)
+    if os.environ.get("PROBE"):
+        P0 = Vector((.019, -.158, 1.222))
+        for o in (ST["drape"], ST["chiton"]):
+            best = min(o.data.vertices, key=lambda v: (v.co - P0).length)
+            loc, nrm, fi, d = REST_BVH.find_nearest(best.co)
+            log("PROBE", o.name, "nearest vert", [round(x, 3) for x in best.co], "to skin", round((best.co - loc).dot(nrm), 4), "skin at", [round(x, 3) for x in loc])
+        loc, nrm, fi, d = REST_BVH.find_nearest(P0); log("PROBE skin nearest to probe", [round(x, 3) for x in loc], "normal", [round(x, 2) for x in nrm])
+    garments = []
+    for n in names: garments += [finish(ST[n], "thea_" + n), finish(SI[n], "thea_" + n + "_sit")]
+    # the belt: 7 cm of gold round the outside of the gathered silk at the high waist (as the pin's), a clean band
+    cb = BVHTree.FromObject(ST["chiton"], bpy.context.evaluated_depsgraph_get()); db = BVHTree.FromObject(ST["drape"], bpy.context.evaluated_depsgraph_get())
+    rr = []
+    for k in range(96):
+        a = k / 96 * math.tau; d = Vector((math.cos(a), math.sin(a), 0)); best = .12
+        for bvh in (cb, db):
+            hit = bvh.ray_cast(Vector((0, CY, belt_z)) + d * .4, -d, .4)
+            if hit[0] is not None: best = max(best if best != .12 else 0, (hit[0] - Vector((0, CY, belt_z))).length)
+        rr.append(best)
+    rr = [max(rr[(k + j) % 96] for j in range(-3, 4)) for k in range(96)]
+    for _ in range(4): rr = [(rr[k - 1] + 2 * rr[k] + rr[(k + 1) % 96]) / 4 for k in range(96)]
+    ring = [Vector((0, CY, belt_z)) + Vector((math.cos(k / 96 * math.tau), math.sin(k / 96 * math.tau), 0)) * (rr[k % 96] + .003) for k in range(97)]
+    belt = ribbon("belt", ring, .07, horiz, [], 0)
+    bind(belt, REST, REST_BVH, lambda p, acc, d: {k: x for k, x in acc.items() if not k.startswith(ARMS)} or {"spine_01": 1.0}, smooth_it=0)
+    garments.append(finish(belt, "thea_belt"))
+    return garments
+
 def body_part(name, test, lift):
     # a copy of the skin's own faces where test(vertex index) holds, a breath off it, moving exactly as the skin does
     o = body.copy(); o.data = body.data.copy(); sc.collection.objects.link(o)
@@ -684,15 +894,15 @@ def preview(objs, tag, frame):
     for o in sc.objects:
         if o.type == "MESH": o.hide_render = not (o in objs or o is body or o is hair)
     body.color = (.85, .7, .62, 1)
-    for o in objs: o.color = (.95, .65, .2, 1) if "veil" in o.name else (.95, .8, .3, 1) if "straps" in o.name else (.95, .9, .78, 1)
+    for o in objs: o.color = (.95, .65, .2, 1) if "veil" in o.name else (.95, .8, .3, 1) if ("straps" in o.name or "belt" in o.name) else (.55, .72, .74, 1) if ("drape" in o.name or "wing" in o.name) else (.95, .9, .78, 1)
     for t, pos in (("front", (0, -4.2, .9)), ("side", (4.2, 0, .9)), ("back", (0, 4.2, .9))):
         cam.location = pos; d = Vector((0, 0, .85)) - Vector(pos); cam.rotation_euler = d.to_track_quat("-Z", "Y").to_euler()
         sc.render.filepath = "%s_%s_%s.png" % (PREVIEW, tag, t); bpy.ops.render.render(write_still=True)
 
-garments = {"thea": thea, "mikon": mikon}[WHO]()
+garments = (thea_pin if WHO == "thea" and "drape_stand" in bpy.data.objects else {"thea": thea, "mikon": mikon}[WHO])()
 for o in (REST, SIT): bpy.data.objects.remove(o)
 if PREVIEW:
-    stand = [o for o in garments if not o.name.endswith("_sit")]; sit = [o for o in garments if o.name.endswith("_sit") or not any(o.name.endswith(x) for x in ("chiton", "veil", "himation"))]
+    stand = [o for o in garments if not o.name.endswith("_sit")]; sit = [o for o in garments if o.name.endswith("_sit") or not any(o.name.endswith(x) for x in ("chiton", "veil", "himation", "drape", "wing_l", "wing_r"))]
     preview(stand, "final_stand", 1); preview(sit, "final_sit", F_SIT)
 sc.frame_set(1)
 for o in sc.objects: o.select_set(False)
