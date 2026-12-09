@@ -141,7 +141,8 @@ Taken today at fixed camera spots with the random scenery seeded, so the same sh
 - Clipping check: 9 of 20 clips fail (October's gown: 15 of 20). Still failing: walk, dance, wave, the two crouches and the four seated talk/table clips. Seated, the panels pile up on the bench and the drape bunches on the lap.
 - Up close, a few white flecks of gown show through the blue drape at the side of her left breast, and the gown's shoulder strap edge is crumpled. Three fixes were tried; they cleaned the close-up but made the bodice blotchy from the game's distance, so they are kept off (`TUCK=1`, `SHARE=1` turn them on).
 - Frame rate unchanged (wedding-bare 19 to 29 fps, river bank 15). Thea is 35,796 triangles, 2% over her 35,000 budget (A5).
-**Next:** Karnika compares the six views with the pin and says "yes, that matches" or what's off. Then: the seated look, the close-up flecks, sway on the panels and hem (A4), and the triangle budget (A5).
+**A3 passed (9 December):** Karnika: "Yes, that matches".
+**Next:** A4: the cloth survives every clip (9 of 20 still poke through, worst when seated) and the forearm panels and hem sway when she walks. Then A5, the triangle budget (35,796, 2% over).
 **Earlier next step (done):** if Karnika picks this face and hair, A3: sew the pin's cut (one bare shoulder, broad gold belt, dusty-blue panels from the arms) with `sew.py`, preview quality first; warn her before the full bake (heat).
 **Fallback (Karnika, 8 December: "use unreal engine if blender doesnt get it right"):** written into the plan. Unreal can't run our browser game itself, but a MetaHuman made in it could replace the MakeHuman body if Blender can't get the face, hair or cloth there. Needs her yes for the large download and her own Epic sign-in.
 
