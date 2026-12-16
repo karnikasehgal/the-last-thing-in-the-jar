@@ -71,7 +71,7 @@ function install({first, keep}) {
   const skin = set => { let i = 0; for (const o of set.meshes) { const n = o.geometry.attributes.position.count;
     for (let k = 0; k < n; k++, i++) { if (o.isSkinnedMesh) o.getVertexPosition(k, v); else v.fromBufferAttribute(o.geometry.attributes.position, k); v.applyMatrix4(o.matrixWorld); set.pos[i * 3] = v.x; set.pos[i * 3 + 1] = v.y; set.pos[i * 3 + 2] = v.z; } } };
   const normals = () => { const N = B.nrm; N.fill(0); let off = 0; const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), P = B.pos;
-    for (const o of body) { const g = o.geometry, n = g.attributes.position.count, ix = g.index ? g.index.array : null, m = ix ? ix.length : n;
+    for (const o of body) { const g = o.geometry, n = g.attributes.position.count, gi = g.userData.fullIndex || g.index, ix = gi ? gi.array : null, m = ix ? ix.length : n; /* (the whole skin, also where the game leaves out what the clothes always hide) */
       for (let t = 0; t < m; t += 3) { const i0 = off + (ix ? ix[t] : t), i1 = off + (ix ? ix[t + 1] : t + 1), i2 = off + (ix ? ix[t + 2] : t + 2);
         a.set(P[i1 * 3] - P[i0 * 3], P[i1 * 3 + 1] - P[i0 * 3 + 1], P[i1 * 3 + 2] - P[i0 * 3 + 2]); b.set(P[i2 * 3] - P[i0 * 3], P[i2 * 3 + 1] - P[i0 * 3 + 1], P[i2 * 3 + 2] - P[i0 * 3 + 2]); c.crossVectors(a, b);
         for (const j of [i0, i1, i2]) { N[j * 3] += c.x; N[j * 3 + 1] += c.y; N[j * 3 + 2] += c.z; } }
@@ -90,7 +90,7 @@ function install({first, keep}) {
       for (let k = 0; k < n; k++, i++) if (o.isSkinnedMesh && si) for (let c = 0; c < 4; c++) { set.bone[i * 4 + c] = o.skeleton.bones[si.getComponent(k, c)]; set.wt[i * 4 + c] = sw.getComponent(k, c); } } };
   bonesOf(B); bonesOf(C);
   const share = (i, j) => { let w = 0; for (let a = 0; a < 4; a++) for (let c = 0; c < 4; c++) if (B.bone[i * 4 + a] && B.bone[i * 4 + a] === C.bone[j * 4 + c]) w += Math.min(B.wt[i * 4 + a], C.wt[j * 4 + c]); return w; };
-  const TRI = []; { let off = 0; for (const o of body) { const g = o.geometry, n = g.attributes.position.count, ix = g.index ? g.index.array : null, m = ix ? ix.length : n;
+  const TRI = []; { let off = 0; for (const o of body) { const g = o.geometry, n = g.attributes.position.count, gi = g.userData.fullIndex || g.index, ix = gi ? gi.array : null, m = ix ? ix.length : n; /* (the whole skin, also where the game leaves out what the clothes always hide) */
     for (let t = 0; t < m; t += 3) TRI.push(off + (ix ? ix[t] : t), off + (ix ? ix[t + 1] : t + 1), off + (ix ? ix[t + 2] : t + 2)); off += n; } }
   // the first surface a ray from inside meets is one it leaves by: hit from behind (the triangle faces the way the ray goes)
   const leaves = (tg, x, y, z, dx, dy, dz, far) => { const P = B.pos; let best = far, back = false; const cx = Math.floor(x / H), cy = Math.floor(y / H), cz = Math.floor(z / H), seen = new Set();

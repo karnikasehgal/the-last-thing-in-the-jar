@@ -587,7 +587,7 @@ def thea_pin():
                 if s_ < .004: v.co = v.co + nrm * (.004 - s_); n += 1
             log(vo.name, "cleared of the gown", n)
     # within budget (one of standing or seated drawn at a time): the gown half, the drape a quarter, each panel an eighth
-    share = {"chiton": .5, "drape": .26, "wing_l": .1, "wing_r": .1}
+    share = {"chiton": .485, "drape": .26, "wing_l": .1, "wing_r": .1}  # (the gown .485, not .5: Thea under 35,000 triangles in all; the drape thinner tore)
     for n in names:
         thin(ST[n], budget * share[n]); thin(SI[n], budget * share[n])
         clear_of(ST[n], REST_BVH, .004); clear_of(SI[n], SIT_BVH, .004)

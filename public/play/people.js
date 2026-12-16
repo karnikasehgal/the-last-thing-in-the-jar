@@ -888,6 +888,20 @@ function coverMask(person, parts) {
     g.setAttribute("aCover", new THREE.BufferAttribute(E, 2));
   }
 }
+// Skin under the clothes both standing and seated is never drawn (the skin shader discards it), but its triangles still
+// went to the graphics card. A triangle whose three corners are all covered in both, and none on a hand, is taken out of
+// the index: nothing on screen changes, and the body costs fewer triangles.
+function dropCovered(parts) {
+  for (const o of parts) {
+    const g = o.geometry, C = g.attributes.aCover, H = g.attributes.aHand;
+    if (!C || !H || !g.index || g.userData.dropped || Array.isArray(o.material) || g.groups.length > 1 || !/_body/i.test(o.material.name)) continue;
+    const ix = g.index.array, keep = [], hid = i => C.getX(i) > .5 && C.getY(i) > .5 && H.getX(i) < .6;
+    for (let t = 0; t < ix.length; t += 3) if (!(hid(ix[t]) && hid(ix[t + 1]) && hid(ix[t + 2]))) keep.push(ix[t], ix[t + 1], ix[t + 2]);
+    g.userData.dropped = (ix.length - keep.length) / 3;
+    g.userData.fullIndex = g.index; // (the whole skin, for the measuring tools: check_clipping.mjs tests inside and outside against it)
+    g.setIndex(keep); g.clearGroups(); // (one material, at most one group: nothing else to keep)
+  }
+}
 // Gold myrtle: a fine wire ring with leaves along it, all one mesh (one draw)
 function goldWreath(rx, rz, {leaves = 64, wire = .0016} = {}) {
   const geos = [], rnd = (a => () => (a = (a * 9301 + 49297) % 233280) / 233280)(5), ring = [];
@@ -1445,7 +1459,7 @@ function makeRealPerson(id, look, {ASSETS, scene, scale, seated = false, asset, 
   person.clothAsset = toon && !female && !seated ? ASSETS.toon_chiton_short : null; // (seated, the knees came through its skirt: a seated settling is still to come)
   try { look.dress(person, study(tailor), tailor); } finally { TOONDRESS = false; LONG = false; WRIST = .675; SEATED = false; NECKLINE = NECKLINE_LOW; [FNECK, FUPPER] = keepF; }
   if (person.cloth) clothOn(person, person.cloth.asset, person.cloth.color);
-  if (bare && person.coverBy) coverMask(person, bodyParts);
+  if (bare && person.coverBy) { coverMask(person, bodyParts); dropCovered(bodyParts); }
   if (toon && !female && !person.noNeckband) { // the animated man's body ends in a ragged edge where his modern collar was: a neckband in the tunic's colour covers it
     let tunic = null; root.traverse(o => { if (!tunic && o.userData.garment && o.userData.own && o.userData.top > 1.3) tunic = o; });
     if (tunic) put(person, drape(tailor, {from: 1.495, to: 1.39, mat: cloth(tunic.material.color.getHex()), off: .011, flare: .004, folds: 0, step: .02,
