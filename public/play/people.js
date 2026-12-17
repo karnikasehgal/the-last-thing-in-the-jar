@@ -961,7 +961,9 @@ const goldLeaf = Object.assign(gold.clone(), {side: THREE.DoubleSide});
 let PIN_BLUE = null;
 function pinBlue() {
   return PIN_BLUE || (PIN_BLUE = new THREE.MeshPhysicalMaterial({name: "chiffon", color: 0x76a3c6, /* (bluer than the pin's #9cc0c4: the hall's warm light turns it sage) */ transparent: true, opacity: .9, depthWrite: true, side: THREE.DoubleSide,
-    roughness: .55, sheen: 1, sheenRoughness: .4, sheenColor: new THREE.Color(0xd8eef0), specularIntensity: .35}));
+    roughness: .55, sheen: 1, sheenRoughness: .4, sheenColor: new THREE.Color(0xd8eef0), specularIntensity: .35,
+    /* (a faint warm glow: thin chiffon is lit through from the other side, and without it the folds turned away from
+       the candles showed the raw blue as dark-blue slivers at the seated hem; fix list item 4, 17 December) */ emissive: 0x5e5a4a}));
 }
 // the pin's ivory: plain and soft, whiter than the sheet's charmeuse (under the candles the glossy one read as bare skin)
 let PIN_IVORY = null;
