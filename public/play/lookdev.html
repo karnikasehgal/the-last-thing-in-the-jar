@@ -10,7 +10,7 @@
 // Look-dev turntable: one character, built by the game's own code, on a grey cyclorama under two fixed lights, so
 // shots before and after an art change can be laid side by side.
 //   ?id=thea           who (any cast id; _alive/_bank/_meadow looks load the base file; crowd/f0 .. crowd/m9: a wedding guest, dressed as the crowd is)
-//   &bare=1            Thea as the bare MakeHuman body (prepareBare), else the Rocketbox file; &toon=1 the animated one
+//   &bare=1            Thea or Mikon as the bare MakeHuman body (prepareBare) in their sewn clothes, else the Rocketbox file; &toon=1 the animated one
 //   &light=neutral     a studio three-point light, a neutral room for reflections, an 18% grey card and a colour checker
 //   &light=game        the wedding at night: warm candles low in front, a warm lamp above, a cool dim fill, fog
 //   &view=front|side|back|three-quarter|face|full, or degrees (90 shows her right side): the character turns, the camera and lights stay put
@@ -23,7 +23,7 @@ import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 import { RoomEnvironment } from "three/addons/environments/RoomEnvironment.js";
 import { makeCastMember, makeExtra } from "./people.js";
-import { prepareToon, prepareBare } from "./toon.js";
+import { prepareToon, prepareBare, prepareCloth } from "./toon.js";
 import { hdri } from "./pbr.js";
 
 const q = new URLSearchParams(location.search), on = k => q.has(k) && q.get(k) !== "0";
@@ -86,9 +86,9 @@ if (LIGHT === "neutral") {
 // the character, as the lab and the game load them
 const gl = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder), ASSETS = {};
 const base = ID.replace(/_(bank|alive|meadow)$/, ""), files = ["rb/anims_m", "rb/anims_f", "rb/anims_mx", "rb/anims_fx"], EXTRA = /^crowd\/[fm]\d+$/.test(ID);
-if (EXTRA) files.push(ID); else if (BARE) files.push("bare/thea"); else if (TOON) files.push("toon/rain", "toon/snow", "toon/chiton_short"); else files.push("rb/" + base);
-await Promise.all(files.map(async n => { ASSETS[n.replace("/", "_")] = await gl.loadAsync(`assets/${n}.glb`); }));
-if (BARE) ASSETS["rb_" + base] = prepareBare(ASSETS.bare_thea);
+if (EXTRA) files.push(ID); else if (BARE) files.push("bare/" + base, "bare/" + base + "_cloth"); else if (TOON) files.push("toon/rain", "toon/snow", "toon/chiton_short"); else files.push("rb/" + base);
+await Promise.all(files.map(async n => { ASSETS[n.replace("/", "_")] = await gl.loadAsync(`assets/${n}.glb`).catch(e => { if (!n.endsWith("_cloth")) throw e; }); })); // (a body may not have its sewn clothes yet)
+if (BARE) { ASSETS["rb_" + base] = prepareBare(ASSETS["bare_" + base]); if (ASSETS["bare_" + base + "_cloth"]) prepareCloth(ASSETS["bare_" + base + "_cloth"]); }
 if (TOON) { for (const k of ["toon_rain", "toon_snow", "toon_chiton_short"]) prepareToon(ASSETS[k]); ASSETS["rb_" + base] = ["persephone", "eurydice", "aunt", "thea", "dancer"].includes(base) ? ASSETS.toon_rain : ASSETS.toon_snow; }
 const person = EXTRA ? makeExtra(ASSETS[ID.replace("/", "_")], {ASSETS, scene, seated: SEATED, female: ID.includes("/f"), colors: [0x8a5a7a, 0xd8c8b0, 0xe8e0d0]})
   : makeCastMember(ID, {ASSETS, CLIPS: {}, scene, seated: SEATED});

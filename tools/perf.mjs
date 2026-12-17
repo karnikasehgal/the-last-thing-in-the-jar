@@ -1,10 +1,10 @@
 // Performance baseline: opens the game in headless Chrome, plays to a scene, and measures 10 s of it.
 //
 // Usage (the dev server must be running, e.g. wrangler dev --port 8796; --query "&fix" adds switches to the game's address):
-//   node tools/perf.mjs [--port 8796] [--out <dir>] [--only wedding,wedding-bare,bank,phone-wedding,phone-bank] [--wait 45] [--measure 10]
+//   node tools/perf.mjs [--port 8796] [--out <dir>] [--only wedding,wedding-bare,bank,bank-bare,phone-wedding,phone-bank] [--wait 45] [--measure 10]
 // Scenes: wedding = /play/?chapter=1&debug, Enter, Begin, then the wedding film at its busiest (--wait seconds after Begin);
 //         bank = the same with &nointro: the river bank in play, a few seconds after Begin.
-//         -bare adds &bare (Thea as the bare MakeHuman body). phone- runs it as an emulated mid-range phone: 390x844 at 3x,
+//         -bare adds &bare (Thea and Mikon as MakeHuman bodies in their sewn clothes). phone- runs it as an emulated mid-range phone: 390x844 at 3x,
 //         touch (so the game picks its LITE mode), CPU slowed 4x. It is an emulation: the GPU is still this machine's.
 // Each run is a fresh browser profile with the service worker bypassed, so the bytes are a first visit's.
 // Measured: fps (mean, and the 5th percentile: 1000 / the 95th-percentile frame time) from requestAnimationFrame;
@@ -19,7 +19,7 @@ import { launch, sleep } from "./cdp.mjs";
 const argv = process.argv.slice(2), opt = (n, d) => { const i = argv.indexOf("--" + n); return i >= 0 ? argv[i + 1] : d; };
 const QUERY = opt("query", ""), PORT = opt("port", 8796), OUT = path.resolve(opt("out", path.join(os.tmpdir(), "elpis-perf"))), WAIT = +opt("wait", 45), MEASURE = +opt("measure", 10);
 const RUNS = {
-  "wedding": {scene: "wedding"}, "wedding-bare": {scene: "wedding", bare: true}, "bank": {scene: "bank"},
+  "wedding": {scene: "wedding"}, "wedding-bare": {scene: "wedding", bare: true}, "bank": {scene: "bank"}, "bank-bare": {scene: "bank", bare: true},
   "phone-wedding": {scene: "wedding", phone: true}, "phone-bank": {scene: "bank", phone: true}
 };
 const ONLY = opt("only", Object.keys(RUNS).join(",")).split(",");

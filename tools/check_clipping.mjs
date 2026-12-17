@@ -17,7 +17,7 @@
 // drawn body vertices with cloth over them at rest (within 1.5 cm, straight out along the normal, on the same bones),
 // each paired with that cloth vertex, measured by how far the skin passes it in later frames.
 // What counts: the game does not draw some of the skin (people.js discards the body under the clothes, by bind-pose
-// region, and garments can be trimmed by a GLSL test the same way). Those rules are evaluated here per vertex, so the
+// region or, for sewn clothes, by the per-vertex aCover mask, and garments can be trimmed by a GLSL test the same way). Those rules are evaluated here per vertex, so the
 // verdict is about what can be seen: cloth inside skin that is drawn. --raw judges by all skin instead. Both are reported.
 // Verdict per clip: FAIL when, at any sampled frame, more than 0.5% of the drawn garment vertices are more than 5 mm inside.
 // Seated clips (sit*) are checked on the seated build, as the game dresses a seated person differently.
@@ -59,7 +59,10 @@ function install({first, keep}) {
   C.pos = new Float32Array(C.n * 3); C.drawn = new Uint8Array(C.n);
   { let i = 0; const b = {x: 0, y: 0, z: 0};
     for (const o of body) { const g = o.geometry, ab = g.attributes.aBind, ah = g.attributes.aHand, at = g.attributes.aTorso, cut = /_body/i.test([].concat(o.material)[0].name) && ab;
-      for (let k = 0; k < g.attributes.position.count; k++, i++) { if (!cut) { B.drawn[i] = 1; continue; } b.x = ab.getX(k); b.y = ab.getY(k); b.z = ab.getZ(k); B.drawn[i] = drawnSkin(b, ah ? ah.getX(k) : 0, at ? at.getX(k) : 0) ? 1 : 0; } } }
+      const ac = g.attributes.aCover, seat = person.seat?.value > .5; // (sewn clothes: the skin they cover, per vertex, standing or seated)
+      for (let k = 0; k < g.attributes.position.count; k++, i++) { if (!cut) { B.drawn[i] = 1; continue; } b.x = ab.getX(k); b.y = ab.getY(k); b.z = ab.getZ(k);
+        if (ac && (ah ? ah.getX(k) : 0) < .6 && (seat ? ac.getY(k) : ac.getX(k)) > .5) { B.drawn[i] = 0; continue; }
+        B.drawn[i] = drawnSkin(b, ah ? ah.getX(k) : 0, at ? at.getX(k) : 0) ? 1 : 0; } } }
   // which cloth vertices are drawn: a trimmed garment's own test, on its bind-pose position in the tailor's space
   { let i = 0; const toNorm = new THREE.Matrix4().makeScale(1, 1 / person.norm.k, 1).multiply(new THREE.Matrix4().makeRotationY(-person.norm.turn)), v = new THREE.Vector3();
     for (const o of cloth) { const key = !Array.isArray(o.material) && o.material.customProgramCacheKey?.(), test = typeof key === "string" && key.startsWith("clip") ? glsl(key.slice(4), ["b"]) : null, pos = o.geometry.attributes.position;
@@ -68,7 +71,7 @@ function install({first, keep}) {
   const skin = set => { let i = 0; for (const o of set.meshes) { const n = o.geometry.attributes.position.count;
     for (let k = 0; k < n; k++, i++) { if (o.isSkinnedMesh) o.getVertexPosition(k, v); else v.fromBufferAttribute(o.geometry.attributes.position, k); v.applyMatrix4(o.matrixWorld); set.pos[i * 3] = v.x; set.pos[i * 3 + 1] = v.y; set.pos[i * 3 + 2] = v.z; } } };
   const normals = () => { const N = B.nrm; N.fill(0); let off = 0; const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), P = B.pos;
-    for (const o of body) { const g = o.geometry, n = g.attributes.position.count, ix = g.index ? g.index.array : null, m = ix ? ix.length : n;
+    for (const o of body) { const g = o.geometry, n = g.attributes.position.count, gi = g.userData.fullIndex || g.index, ix = gi ? gi.array : null, m = ix ? ix.length : n; /* (the whole skin, also where the game leaves out what the clothes always hide) */
       for (let t = 0; t < m; t += 3) { const i0 = off + (ix ? ix[t] : t), i1 = off + (ix ? ix[t + 1] : t + 1), i2 = off + (ix ? ix[t + 2] : t + 2);
         a.set(P[i1 * 3] - P[i0 * 3], P[i1 * 3 + 1] - P[i0 * 3 + 1], P[i1 * 3 + 2] - P[i0 * 3 + 2]); b.set(P[i2 * 3] - P[i0 * 3], P[i2 * 3 + 1] - P[i0 * 3 + 1], P[i2 * 3 + 2] - P[i0 * 3 + 2]); c.crossVectors(a, b);
         for (const j of [i0, i1, i2]) { N[j * 3] += c.x; N[j * 3 + 1] += c.y; N[j * 3 + 2] += c.z; } }
@@ -87,7 +90,7 @@ function install({first, keep}) {
       for (let k = 0; k < n; k++, i++) if (o.isSkinnedMesh && si) for (let c = 0; c < 4; c++) { set.bone[i * 4 + c] = o.skeleton.bones[si.getComponent(k, c)]; set.wt[i * 4 + c] = sw.getComponent(k, c); } } };
   bonesOf(B); bonesOf(C);
   const share = (i, j) => { let w = 0; for (let a = 0; a < 4; a++) for (let c = 0; c < 4; c++) if (B.bone[i * 4 + a] && B.bone[i * 4 + a] === C.bone[j * 4 + c]) w += Math.min(B.wt[i * 4 + a], C.wt[j * 4 + c]); return w; };
-  const TRI = []; { let off = 0; for (const o of body) { const g = o.geometry, n = g.attributes.position.count, ix = g.index ? g.index.array : null, m = ix ? ix.length : n;
+  const TRI = []; { let off = 0; for (const o of body) { const g = o.geometry, n = g.attributes.position.count, gi = g.userData.fullIndex || g.index, ix = gi ? gi.array : null, m = ix ? ix.length : n; /* (the whole skin, also where the game leaves out what the clothes always hide) */
     for (let t = 0; t < m; t += 3) TRI.push(off + (ix ? ix[t] : t), off + (ix ? ix[t + 1] : t + 1), off + (ix ? ix[t + 2] : t + 2)); off += n; } }
   // the first surface a ray from inside meets is one it leaves by: hit from behind (the triangle faces the way the ray goes)
   const leaves = (tg, x, y, z, dx, dy, dz, far) => { const P = B.pos; let best = far, back = false; const cx = Math.floor(x / H), cy = Math.floor(y / H), cz = Math.floor(z / H), seen = new Set();
@@ -103,14 +106,14 @@ function install({first, keep}) {
   const measure = pairs => {
     skin(B); skin(C); normals(); const gb = grid(B.pos, B.n), tg = new Map();
     for (let t = 0; t < TRI.length; t += 3) { const a = TRI[t] * 3, k = cell(B.pos[a], B.pos[a + 1], B.pos[a + 2]); let l = tg.get(k); if (!l) tg.set(k, l = []); l.push(t); }
-    const depth = new Float32Array(C.n), seen = new Uint8Array(C.n); // seen: inside skin that is drawn
+    const depth = new Float32Array(C.n), seen = new Uint8Array(C.n), near = new Int32Array(C.n).fill(-1); // seen: inside skin that is drawn
     for (let i = 0; i < C.n; i++) { if (!C.drawn[i]) continue; const x = C.pos[i * 3], y = C.pos[i * 3 + 1], z = C.pos[i * 3 + 2], j = nearest(gb, B.pos, x, y, z, .06); if (j < 0) continue;
       const nx = B.nrm[j * 3], ny = B.nrm[j * 3 + 1], nz = B.nrm[j * 3 + 2], d = -((x - B.pos[j * 3]) * nx + (y - B.pos[j * 3 + 1]) * ny + (z - B.pos[j * 3 + 2]) * nz);
-      if (d > .001 && leaves(tg, x, y, z, nx, ny, nz, .06)) { depth[i] = d; seen[i] = B.drawn[j]; } } /* (behind the nearest skin's plane, and a ray outward leaves the body: inside) */
+      if (d > .001 && leaves(tg, x, y, z, nx, ny, nz, .06)) { depth[i] = d; seen[i] = B.drawn[j]; near[i] = j; } } /* (behind the nearest skin's plane, and a ray outward leaves the body: inside) */
     const poke = new Float32Array(B.n);
     if (pairs) for (let i = 0; i < B.n; i++) { const j = pairs[i]; if (j < 0) continue;
       const s = (C.pos[j * 3] - B.pos[i * 3]) * B.nrm[i * 3] + (C.pos[j * 3 + 1] - B.pos[i * 3 + 1]) * B.nrm[i * 3 + 1] + (C.pos[j * 3 + 2] - B.pos[i * 3 + 2]) * B.nrm[i * 3 + 2]; if (s < 0) poke[i] = -s; }
-    return {depth, seen, poke};
+    return {depth, seen, poke, near};
   };
   // the skin the clothes cover at rest (the first frame of the first clip): drawn skin with cloth over it within 1.5 cm, straight out
   // along its normal, moved by the same bones; each such skin vertex is paired with that cloth vertex for every frame after
@@ -139,6 +142,12 @@ function install({first, keep}) {
       return r;
     },
     // for a closer look: the skin under each vertex more than 5 mm inside, in the tailor's bind-pose metres
+    // which garments the cloth inside the skin belongs to, at one frame (vertices over 5 mm inside drawn skin, per mesh)
+    byMesh(clip, t) { const {depth, seen, near} = at(clip, t), out = {}; let i = 0;
+      for (const o of cloth) { const n = o.geometry.attributes.position.count, k = o.name || o.material.name;
+        for (let j = 0; j < n; j++, i++) if (depth[i] > .005 && seen[i]) { const bn = B.bone[near[i] * 4]?.name || "?", key = k + " (in " + bn + ")"; out[key] = (out[key] || 0) + 1;
+          if (window.__clipWhere) (window.__clipWhere[key] ||= []).push([C.pos[i * 3], C.pos[i * 3 + 1], C.pos[i * 3 + 2], depth[i], j]); } }
+      return out; },
     explain(clip, t) { const {depth, seen} = at(clip, t), gb = grid(B.pos, B.n), out = []; let off = 0; const where = [];
       for (const o of body) { where.push([off, o]); off += o.geometry.attributes.position.count; }
       for (let i = 0; i < C.n; i++) if (depth[i] > .005 && seen[i]) { const j = nearest(gb, B.pos, C.pos[i * 3], C.pos[i * 3 + 1], C.pos[i * 3 + 2], .06), [o0, o] = where.filter(w => w[0] <= j).pop(), k = j - o0, g = o.geometry;
@@ -182,6 +191,7 @@ try {
         worstFrame: {t: worst.t, over5: worst[key], maxMm: RAW ? worst.rawMaxMm : worst.maxMm},
         raw: {maxPenetrationMm: rawMax, pctOver3mm: +rawPct3.toFixed(2)}, skinPokeThrough: {maxMm: pokeMax, pctOfCoveredSkinOver3mm: +pokePct3.toFixed(2)},
         verdict: share > LIMIT.share ? "FAIL" : "PASS", frames: c.frames});
+      report.clips.at(-1).worstByMesh = await b.eval(`window.__clipcheck.byMesh(${JSON.stringify(c.clip)}, ${worst.t})`);
     }
     if (SHOTS) {
       for (const c of report.clips.filter(c => !c.missing && c.seated === seated)) {
@@ -201,7 +211,8 @@ const pad = (s, n) => String(s).padEnd(n), lines = [`Clipping check: ${ID} (${re
   `FAIL when more than 0.5% of drawn garment vertices are over 5 mm inside the body at any frame.`,
   ...Object.entries(report.builds).map(([k, c]) => `${k}: ${c.clothVerts} garment verts (${c.drawnClothVerts} drawn) in ${c.clothMeshes} meshes; ${c.bodyVerts} body verts (${c.drawnBodyVerts} drawn, ${c.coveredSkinVerts} covered by cloth at rest)`), "",
   pad("clip", 16) + pad("verdict", 8) + pad("max mm", 8) + pad("%>3mm", 8) + pad("%>5mm", 8) + pad("worst t", 9) + pad("raw max", 9) + pad("raw %>3", 9) + pad("poke mm", 9) + "poke %>3"];
-for (const c of report.clips) lines.push(c.missing ? pad(c.clip, 16) + "missing" : pad(c.clip + (c.seated ? "*" : ""), 16) + pad(c.verdict, 8) + pad(c.maxPenetrationMm, 8) + pad(c.pctOver3mm, 8) + pad(c.pctOver5mmWorst, 8) + pad(c.worstFrame.t, 9) + pad(c.raw.maxPenetrationMm, 9) + pad(c.raw.pctOver3mm, 9) + pad(c.skinPokeThrough.maxMm, 9) + c.skinPokeThrough.pctOfCoveredSkinOver3mm);
+for (const c of report.clips) lines.push(c.missing ? pad(c.clip, 16) + "missing" : pad(c.clip + (c.seated ? "*" : ""), 16) + pad(c.verdict, 8) + pad(c.maxPenetrationMm, 8) + pad(c.pctOver3mm, 8) + pad(c.pctOver5mmWorst, 8) + pad(c.worstFrame.t, 9) + pad(c.raw.maxPenetrationMm, 9) + pad(c.raw.pctOver3mm, 9) + pad(c.skinPokeThrough.maxMm, 9) + c.skinPokeThrough.pctOfCoveredSkinOver3mm
+  + (c.worstByMesh && Object.keys(c.worstByMesh).length ? "   worst frame, verts > 5 mm: " + Object.entries(c.worstByMesh).map(([k, n]) => k + " " + n).join(", ") : ""));
 lines.push("", "* seated build. raw: against all skin, drawn or not. poke: drawn skin that passed out through the cloth over it at rest.", `Overall: ${report.summary.verdict} (${fails} of ${report.summary.clips} clips fail)`);
 fs.writeFileSync(path.join(OUT, TAG + ".txt"), lines.join("\n") + "\n");
 console.log(lines.join("\n")); console.log("\nwrote", path.join(OUT, TAG + ".json"));

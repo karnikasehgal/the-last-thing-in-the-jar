@@ -5,6 +5,7 @@
 // so the clothes move with the animations. Hats, beards, props and jewellery ride on the bones.
 import * as THREE from "three";
 import * as SkeletonUtils from "three/addons/utils/SkeletonUtils.js";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { toonClips, hairSprings, toonFace, tintToon, toonLook, skinShader } from "./toon.js";
 
 const TORSO = /^(pelvis|spine_0[123]|neck_01|clavicle_[lr])$/;
@@ -499,6 +500,7 @@ const LOOKS = {
   }},
   // Mikon: nobody in particular. A plain undyed tunic, a few days of beard, an olive pit's worth of bad luck.
   mikon: {tone: 0xf3dcc2, hair: ["hair_buzzed", "hair_beard"], hairColor: 0x3b2a1c, dress(p, B, body) {
+    if (p.bare && p.clothSet) return mikonSheet(p, B, body); // (his model sheet: the sewn chiton, cord and himation)
     if (p.toon) { beard(p, body, 0x2a1d14, {thick: .003, chin: 0, moustache: false, stubble: true}); return mensDrape(p, B, body, {color: 0xb0a284, style: "plain"}); }
     beard(p, body, 0x3b2a1c, {thick: .004, chin: 0, moustache: false}); // a few days of it
     put(p, wrap(body, UPPER, {mat: cloth(0xa89a80), clip: `${NECKLINE} && ${SLEEVE(.34)} && b.y > .97`}));
@@ -506,6 +508,7 @@ const LOOKS = {
     put(p, drape(body, {from: 1.03, to: .99, mat: cloth(0x4a3a2a), off: .025, flare: 0, folds: 0, weightsAt: boneWeights(B, [["pelvis", 1]])}));
   }},  // Mikon a year on, sitting on the bank: the same clothes, long enough to cover him seated
   mikon_bank: {as: "mikon", tone: 0xf3dcc2, hair: ["hair_buzzed", "hair_beard"], hairColor: 0x3b2a1c, dress(p, B, body) {
+    if (p.bare && p.clothSet) return mikonSheet(p, B, body);
     if (p.toon) { beard(p, body, 0x3b2a1c, {thick: .006, chin: .05}); return mensDrape(p, B, body, {color: 0xb0a284, style: "plain"}); }
     beard(p, body, 0x3b2a1c, {thick: .006, chin: .05}); // a year of it
     put(p, wrap(body, UPPER, {mat: cloth(0xa89a80), clip: `${NECKLINE} && ${SLEEVE(.34)} && b.y > .97`}));
@@ -532,7 +535,7 @@ const LOOKS = {
   // Nikias, the groom, in white with a myrtle wreath.
   nikias: {dress(p, B, body) { greek(p, B, body, 0xf2ede2, 0xf2ede2, {wreath: true}); }},
   // Thea, the bride: saffron, a veil, a wreath.
-  thea: {body: "female", dress(p, B, body) { if (p.bare) theaGown(p, B, body); else if (p.toon) weddingDrape(p, B, body, {color: 0xe8b04a, wreath: true}); else columnGown(p, B, body, 0xe9dfc8, {wreath: true, sheer: 0xd49a3a, fine: true}); }}, // a bride too: ivory silk under a sheer saffron-gold veil (model sheet), in the fine materials
+  thea: {body: "female", dress(p, B, body) { if (p.bare) (p.clothSet ? theaSheet : theaGown)(p, B, body); else if (p.toon) weddingDrape(p, B, body, {color: 0xe8b04a, wreath: true}); else columnGown(p, B, body, 0xe9dfc8, {wreath: true, sheer: 0xd49a3a, fine: true}); }}, // a bride too: ivory silk under a sheer saffron-gold veil (model sheet), in the fine materials
   // Eurydice on her wedding day: alive, in saffron, with a myrtle wreath
   eurydice_alive: {as: "eurydice", body: "female", dress(p, B, body) { if (p.toon) weddingDrape(p, B, body, {wreath: true}); else gown(p, B, body, 0xf2ead8, 0xe8c87a, {wreath: true}); }},
   // the same, standing, for the meadow: a full-length chiton, and a skirt for when she falls
@@ -664,7 +667,7 @@ function sway(mesh, amp = .015, speed = 1) {
     sh.vertexShader = "uniform float uSwayT;\n" + sh.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>
       { float s = clamp((${top.toFixed(4)} - position.y) / ${h.toFixed(4)}, 0., 1.); s *= s; float a = ${(amp * h).toFixed(5)} * s, t = uSwayT * ${speed.toFixed(2)};
         transformed.x += sin(t * 1.1 + position.y * 3.) * a; transformed.z += sin(t * .8 + position.y * 2.3 + 1.7) * a * .7; }`); };
-  m.customProgramCacheKey = () => (prevKey ? prevKey() : "") + "|sway" + amp;
+  m.customProgramCacheKey = () => (prevKey ? prevKey() : "") + `|sway${amp},${top.toFixed(4)},${h.toFixed(4)},${speed}`; // (each cloth its own constants)
   mesh.onBeforeRender = () => { SWAY_T.value = performance.now() / 1000; };
   return mesh;
 }
@@ -806,6 +809,245 @@ function theaGown(p, B, body) {
   wreathOn(p, {flowers: true});
   // under the column the legs are never seen: not drawn, they can't push through it walking or sitting
   if (p.cover) p.cover.value.set(.1, 1.05);
+}
+/* ---------- the sheet cast: bodies and clothes built to the model sheets (docs/model-sheets.md) ----------
+   Thea and Mikon under ?bare: MakeHuman bodies (tools/blender/make_body.py) in clothes cut from the sheets' flat
+   panels, pinned and belted, settled by cloth simulation standing and seated (tools/blender/sew.py) and bound to the
+   same skeleton (finish_cloth.py). Here they get their fabrics, the seated drape is swapped in for the seated clips,
+   the skin under them is not drawn, and the small metalwork rides on the bones. */
+// A strip of texture down a garment's length (v: 1 at the top edge, 0 at the hem): the ground, with woven bands
+function bandTex(ground, bands, h = 1024) {
+  const c = document.createElement("canvas"); c.width = 4; c.height = h; const g = c.getContext("2d");
+  g.fillStyle = ground; g.fillRect(0, 0, 4, h);
+  for (const [v0, v1, col] of bands) { g.fillStyle = col; g.fillRect(0, (1 - v1) * h, 4, (v1 - v0) * h); }
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = THREE.RepeatWrapping; return t;
+}
+// fine crinkled pleats over the bodice (the kore's), fading out below it, so the skirt reads as liquid
+function bodicePleats(fadeFrom, fadeTo) {
+  const W = 128, H = 256, c = document.createElement("canvas"); c.width = W; c.height = H; const g = c.getContext("2d"), d = g.createImageData(W, H);
+  for (let y = 0; y < H; y++) { const v = 1 - y / H, k = THREE.MathUtils.smoothstep(v, fadeTo, fadeFrom);
+    for (let x = 0; x < W; x++) { const a = x / W * Math.PI * 2 * 10, w = (Math.sin(a) + .3 * Math.sin(a * 2.7 + v * 40)) * k, i = (y * W + x) * 4;
+      d.data[i] = 128 + w * 70; d.data[i + 1] = 128 + .25 * w * 40 * Math.sin(v * 300); d.data[i + 2] = 235; d.data[i + 3] = 255; } }
+  g.putImageData(d, 0, 0); const t = new THREE.CanvasTexture(c); t.wrapS = THREE.RepeatWrapping; t.repeat.set(1 / .16, 1); return t; /* (one tile 16 cm round: pleats at 1.6 cm) */
+}
+const SHEET = {};
+function sheetMaterials() {
+  if (SHEET.silk) return SHEET;
+  // Thea's ivory silk charmeuse: a wide sliding highlight (sheen), warm in the shadows; the saffron-gold band at the
+  // neck edge and the hem
+  // (the band follows every cut edge: its texture is read in the garment's second texture space, the distance from the
+  // nearest edge, 0 to 20 cm; a woven gold border 2 cm wide with a fine dark line inside it)
+  const edge = bandTex("#e9dfc8", [[0, .1, "#d49a3a"], [.1, .115, "#7a5222"]], 512); edge.channel = 1; edge.wrapS = edge.wrapT = THREE.ClampToEdgeWrapping;
+  SHEET.silk = new THREE.MeshPhysicalMaterial({name: "silk", color: 0xffffff, map: edge,
+    roughness: .26, metalness: .05, sheen: 1, sheenRoughness: .22, sheenColor: new THREE.Color(0xfff1d6), clearcoat: .08, clearcoatRoughness: .3,
+    specularIntensity: .7, specularColor: new THREE.Color(0xfff3e0), normalMap: bodicePleats(.86, .76), normalScale: new THREE.Vector2(.3, .3), side: THREE.DoubleSide});
+  // the saffron organza veil: sheer, gold where single, deep saffron where it folds double (blended, so layers add up),
+  // its rolled edge in gold thread
+  // a gold mist: about a fifth opaque where it lies single (layers add up to a richer saffron in the folds), a sparse
+  // embroidery of tiny gold sprigs, and an edge that fades out over its last few centimetres, finished with a fine gold
+  // thread, instead of a hard border
+  const c = document.createElement("canvas"); c.width = 256; c.height = 256; const g = c.getContext("2d"), rv = (a => () => (a = (a * 9301 + 49297) % 233280) / 233280)(3);
+  g.fillStyle = "rgba(214,160,70,.2)"; g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 1800; i++) { g.fillStyle = `rgba(150,100,40,${.03 + rv() * .05})`; g.fillRect(rv() * 256, rv() * 256, 1, 2 + rv() * 4); } // (the weave's slubs)
+  g.fillStyle = "rgba(226,186,96,.55)";
+  for (let i = 0; i < 26; i++) { const x = rv() * 256, y = rv() * 256; for (let k = 0; k < 5; k++) { g.beginPath(); g.ellipse(x + Math.cos(k * 1.26) * 3, y + Math.sin(k * 1.26) * 3, 1.1, 2.4, k * 1.26, 0, 7); g.fill(); } }
+  const vt = new THREE.CanvasTexture(c); vt.colorSpace = THREE.SRGBColorSpace; vt.wrapS = vt.wrapT = THREE.RepeatWrapping; vt.repeat.set(3, 3); vt.anisotropy = 4;
+  const fade = document.createElement("canvas"); fade.width = 4; fade.height = 256; const fg = fade.getContext("2d"), gr = fg.createLinearGradient(0, 256, 0, 0);
+  gr.addColorStop(0, "#fff"); gr.addColorStop(.012, "#fff"); gr.addColorStop(.02, "#555"); gr.addColorStop(.18, "#fff"); gr.addColorStop(1, "#fff"); fg.fillStyle = gr; fg.fillRect(0, 0, 4, 256);
+  const ft = new THREE.CanvasTexture(fade); ft.channel = 1; ft.wrapS = ft.wrapT = THREE.ClampToEdgeWrapping; /* (alpha by the distance from the edge: the thread, a sheer margin, then the cloth) */
+  SHEET.veil = new THREE.MeshPhysicalMaterial({name: "organza", color: 0xffffff, map: vt, alphaMap: ft, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    roughness: .5, sheen: 1, sheenRoughness: .35, sheenColor: new THREE.Color(0xffc860), specularIntensity: .4});
+  // the gauntlets: ivory silk tulle, a gold myrtle vine embroidered on it, denser toward the wrist (v 0: the knuckles)
+  const t = document.createElement("canvas"); t.width = 256; t.height = 512; const q = t.getContext("2d"), rnd = (a => () => (a = (a * 9301 + 49297) % 233280) / 233280)(11);
+  q.fillStyle = "rgba(216,210,196,.2)"; q.fillRect(0, 0, 256, 512);
+  for (let y = 0; y < 512; y += 3) for (let x = (y / 3 % 2) * 1.5; x < 256; x += 3) { q.fillStyle = "rgba(236,230,214,.28)"; q.fillRect(x, y, 1, 1); } // (the net)
+  q.strokeStyle = "rgba(201,162,74,.95)"; q.fillStyle = "rgba(201,162,74,.95)";
+  for (let k = 0; k < 9; k++) { // vines climbing the arm, leaves in pairs, thinning out toward the elbow
+    let x = k / 9 * 256, y = 512; q.lineWidth = 1.6; q.beginPath(); q.moveTo(x, y);
+    while (y > 0) { const ny = y - 10, nx = x + Math.sin(ny / 30 + k) * 6; q.lineTo(nx, ny); x = nx; y = ny;
+      if (rnd() < .85 * (y / 512) ** 1.4 + .05) for (const sd of [-1, 1]) { q.save(); q.translate(x, y); q.rotate(sd * (.8 + rnd() * .4)); q.beginPath(); q.ellipse(0, -5, 2.2, 5.5, 0, 0, Math.PI * 2); q.fill(); q.restore(); } }
+    q.stroke(); }
+  const tt = new THREE.CanvasTexture(t); tt.colorSpace = THREE.SRGBColorSpace; tt.wrapS = THREE.RepeatWrapping; tt.anisotropy = 4;
+  SHEET.tulle = new THREE.MeshPhysicalMaterial({name: "tulle", color: 0xffffff, map: tt, transparent: true, depthWrite: false, side: THREE.DoubleSide, roughness: .55});
+  return SHEET;
+}
+// Put on a sewn wardrobe: each named mesh with its material; the "_sit" ones are drawn instead for the seated clips.
+function wearSewn(p, parts) {
+  const stand = [], sit = [], fixed = [], all = {};
+  for (const [name, mat, order = 0] of parts) {
+    const seated = !!p.clothSet.scene.getObjectByName(name + "_sit");
+    for (const n of seated ? [name, name + "_sit"] : [name]) {
+      const m = clothOn(p, p.clothSet, 0, {mesh: n, material: mat}); if (!m) continue;
+      m.renderOrder = order; all[n] = m; (!seated ? fixed : n === name ? stand : sit).push(m);
+    }
+  }
+  p.sitCloth = on => { for (const m of stand) m.visible = !on; for (const m of sit) m.visible = on; p.seat.value = on ? 1 : 0; };
+  p.sitCloth(p.seat.value > .5);
+  return {stand, sit, fixed, all};
+}
+// Which skin the sewn clothes cover, at rest, standing and seated: a ray out along the skin's normal meets the cloth
+// (within 35 cm: a column skirt stands well off the legs). That skin isn't drawn (it can't show through); the arms and hands always are (the sleeves are loose),
+// and one ring of skin round each opening stays, so no edge shows a gap.
+function coverMask(person, parts) {
+  person.root.updateMatrixWorld(true);
+  const v = new THREE.Vector3(), H = .03, REACH = .35, key = (x, y, z) => `${Math.floor(x / H)},${Math.floor(y / H)},${Math.floor(z / H)}`;
+  const tris = meshes => { const T = [], grid = new Map();
+    for (const o of meshes) { const g = o.geometry, n = g.attributes.position.count, P = new Float32Array(n * 3), ix = g.index.array;
+      for (let i = 0; i < n; i++) { o.getVertexPosition(i, v); v.applyMatrix4(o.matrixWorld); P[i * 3] = v.x; P[i * 3 + 1] = v.y; P[i * 3 + 2] = v.z; }
+      for (let t = 0; t < ix.length; t += 3) { const a = [ix[t], ix[t + 1], ix[t + 2]].map(i => new THREE.Vector3(P[i * 3], P[i * 3 + 1], P[i * 3 + 2])), id = T.push(a) - 1;
+        const lo = a[0].clone().min(a[1]).min(a[2]), hi = a[0].clone().max(a[1]).max(a[2]);
+        for (let x = Math.floor(lo.x / H); x <= Math.floor(hi.x / H); x++) for (let y = Math.floor(lo.y / H); y <= Math.floor(hi.y / H); y++) for (let z = Math.floor(lo.z / H); z <= Math.floor(hi.z / H); z++) {
+          const k = `${x},${y},${z}`; let l = grid.get(k); if (!l) grid.set(k, l = []); l.push(id); } } }
+    return {T, grid}; };
+  const ray = new THREE.Ray(), hit = new THREE.Vector3();
+  const meets = ({T, grid}, p, n, reach = REACH) => { const seen = new Set();
+    for (let d = 0; d <= reach; d += .015) { const q = p.clone().addScaledVector(n, d), l = grid.get(key(q.x, q.y, q.z)); if (!l) continue;
+      for (const id of l) { if (seen.has(id)) continue; seen.add(id); const [a, b, c] = T[id]; ray.set(p, n);
+        if (ray.intersectTriangle(a, b, c, false, hit) && hit.distanceTo(p) < reach) return true; } }
+    return false; };
+  const sets = [tris(person.coverBy.stand), tris(person.coverBy.sit.length ? person.coverBy.sit : person.coverBy.stand)];
+  const nm = new THREE.Matrix3();
+  for (const o of parts) {
+    const g = o.geometry; if (g.attributes.aCover) continue;
+    const n = g.attributes.position.count, C = new Float32Array(n * 2), N = g.attributes.normal, si = g.attributes.skinIndex, sw = g.attributes.skinWeight;
+    const armB = o.skeleton.bones.map(b => /Forearm|Hand|Finger|^DEF-(Thumb|Index|Middle|Ring|Pinky)\d|Head|Neck/.test(b.name)); // (never the forearms, hands, face or neck)
+    const upB = o.skeleton.bones.map(b => /UpperArm/.test(b.name)); // (an upper arm: only where a sleeve lies close over it)
+    const legB = o.skeleton.bones.map(b => /Pelvis|Thigh|Calf|Foot|Toe/.test(b.name));
+    nm.getNormalMatrix(o.matrixWorld); const p = new THREE.Vector3(), nn = new THREE.Vector3();
+    for (let i = 0; i < n; i++) {
+      let aw = 0; for (let c = 0; c < 4; c++) if (armB[comp(si, i, c)]) aw += comp(sw, i, c);
+      if (aw > .2) continue;
+      let uw = 0; for (let c = 0; c < 4; c++) if (upB[comp(si, i, c)]) uw += comp(sw, i, c);
+      o.getVertexPosition(i, p); p.applyMatrix4(o.matrixWorld); nn.fromBufferAttribute(N, i).applyMatrix3(nm).normalize();
+      p.addScaledVector(nn, -.02); // (looked for from 2 cm inside the skin: thinned cloth over a curve, the bust above all, cuts a little inside it and must still count)
+      for (let k = 0; k < 2; k++) C[i * 2 + k] = meets(sets[k], p, nn, (uw > .3 ? .035 : REACH) + .02) ? 1 : 0;
+      // a skirt to the floor covers the legs whole, standing (a ray from inside a thigh can graze past the cloth)
+      if (person.coverBy.legs) { let lw = 0; for (let c = 0; c < 4; c++) if (legB[comp(si, i, c)]) lw += comp(sw, i, c); if (lw > .5 && p.y > person.coverBy.legs[0] && p.y < person.coverBy.legs[1]) C[i * 2] = 1; }
+    }
+    const E = C.slice(), ix = g.index.array; // (one ring in from every edge of the covered skin)
+    for (let t = 0; t < ix.length; t += 3) for (let k = 0; k < 2; k++) if (!C[ix[t] * 2 + k] || !C[ix[t + 1] * 2 + k] || !C[ix[t + 2] * 2 + k]) E[ix[t] * 2 + k] = E[ix[t + 1] * 2 + k] = E[ix[t + 2] * 2 + k] = 0;
+    g.setAttribute("aCover", new THREE.BufferAttribute(E, 2));
+  }
+}
+// Skin under the clothes both standing and seated is never drawn (the skin shader discards it), but its triangles still
+// went to the graphics card. A triangle whose three corners are all covered in both, and none on a hand, is taken out of
+// the index: nothing on screen changes, and the body costs fewer triangles.
+function dropCovered(parts) {
+  for (const o of parts) {
+    const g = o.geometry, C = g.attributes.aCover, H = g.attributes.aHand;
+    if (!C || !H || !g.index || g.userData.dropped || Array.isArray(o.material) || g.groups.length > 1 || !/_body/i.test(o.material.name)) continue;
+    const ix = g.index.array, keep = [], hid = i => C.getX(i) > .5 && C.getY(i) > .5 && H.getX(i) < .6;
+    for (let t = 0; t < ix.length; t += 3) if (!(hid(ix[t]) && hid(ix[t + 1]) && hid(ix[t + 2]))) keep.push(ix[t], ix[t + 1], ix[t + 2]);
+    g.userData.dropped = (ix.length - keep.length) / 3;
+    g.userData.fullIndex = g.index; // (the whole skin, for the measuring tools: check_clipping.mjs tests inside and outside against it)
+    g.setIndex(keep); g.clearGroups(); // (one material, at most one group: nothing else to keep)
+  }
+}
+// Gold myrtle: a fine wire ring with leaves along it, all one mesh (one draw)
+function goldWreath(rx, rz, {leaves = 64, wire = .0016} = {}) {
+  const geos = [], rnd = (a => () => (a = (a * 9301 + 49297) % 233280) / 233280)(5), ring = [];
+  for (let i = 0; i < 40; i++) { const a = i / 40 * Math.PI * 2; ring.push(new THREE.Vector3(Math.cos(a) * rx, 0, Math.sin(a) * rz)); }
+  geos.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(ring, true), 64, wire, 3, true));
+  const leaf = new THREE.BufferGeometry(); /* (a fine pointed leaf of beaten gold: four points, bent a little along its rib) */
+  leaf.setAttribute("position", new THREE.Float32BufferAttribute([0, 0, 0, .0032, .0006, .006, 0, .0012, .0125, -.0032, .0006, .006], 3)); leaf.setIndex([0, 1, 2, 0, 2, 3]); leaf.computeVertexNormals();
+  leaf.setAttribute("uv", new THREE.Float32BufferAttribute([.5, 0, 1, .5, .5, 1, 0, .5], 2));
+  for (let i = 0; i < leaves; i++) { const a = i / leaves * Math.PI * 2, l = leaf.clone(), m = new THREE.Matrix4(), q = new THREE.Quaternion();
+    q.setFromEuler(new THREE.Euler(-.35 - rnd() * .3, -a + Math.PI / 2 + (i % 2 ? .7 : -.7) + (rnd() - .5) * .3, (rnd() - .5) * .4));
+    m.compose(new THREE.Vector3(Math.cos(a) * rx, (rnd() - .5) * .004, Math.sin(a) * rz), q, new THREE.Vector3(1, 1, 1).multiplyScalar(.85 + rnd() * .35)); l.applyMatrix4(m); geos.push(l); }
+  return mergeGeometries(geos.map(g => g.index ? g.toNonIndexed() : g));
+}
+const goldLeaf = Object.assign(gold.clone(), {side: THREE.DoubleSide});
+// the pin's dusty blue (costumes board 641481540722610931): a soft silk chiffon, a little sheer, a cool sheen in its folds
+let PIN_BLUE = null;
+function pinBlue() {
+  return PIN_BLUE || (PIN_BLUE = new THREE.MeshPhysicalMaterial({name: "chiffon", color: 0x76a3c6, /* (bluer than the pin's #9cc0c4: the hall's warm light turns it sage) */ transparent: true, opacity: .9, depthWrite: true, side: THREE.DoubleSide,
+    roughness: .55, sheen: 1, sheenRoughness: .4, sheenColor: new THREE.Color(0xd8eef0), specularIntensity: .35}));
+}
+// the pin's ivory: plain and soft, whiter than the sheet's charmeuse (under the candles the glossy one read as bare skin)
+let PIN_IVORY = null;
+function pinIvory() {
+  return PIN_IVORY || (PIN_IVORY = new THREE.MeshPhysicalMaterial({name: "ivory", color: 0xf3eee6, roughness: .62, sheen: .6, sheenRoughness: .5,
+    sheenColor: new THREE.Color(0xffffff), specularIntensity: .25, normalMap: bodicePleats(.86, .76), normalScale: new THREE.Vector2(.2, .2), side: THREE.DoubleSide}));
+}
+function theaSheet(p, B, body) {
+  const M = sheetMaterials();
+  const pin = !!p.clothSet.scene.getObjectByName("thea_drape"); // (the pin's cut: gown, shoulder drape, forearm panels, broad belt)
+  const w = pin ? wearSewn(p, [["thea_chiton", pinIvory(), 0], ["thea_belt", gold, 1], ["thea_drape", pinBlue(), 2], ["thea_wing_l", pinBlue(), 2], ["thea_wing_r", pinBlue(), 2]])
+    : wearSewn(p, [["thea_chiton", M.silk, 0], ["thea_veil", M.veil, 3], ["thea_straps", gold, 1], ["thea_gauntlets", M.tulle, 2]]);
+  p.coverBy = {stand: w.stand.filter(m => /chiton/.test(m.name)), sit: w.sit.filter(m => /chiton/.test(m.name)), legs: [-1, .9 * p.root.scale.y]}; /* (to the floor: her legs, up to the hips) */
+  // the pin's panels flutter from the forearms and the drape and hem stir as she moves (standing only: seated, the hem
+  // lies on the bench and the panels on her lap, and a sway there only pushes them into her legs)
+  if (pin) { const a = w.all; a.thea_wing_l && sway(a.thea_wing_l, .03, 1.1); a.thea_wing_r && sway(a.thea_wing_r, .03, 1.15); a.thea_drape && sway(a.thea_drape, .01, .8); a.thea_chiton && sway(a.thea_chiton, .006, .7); }
+  // the gold, measured on her (the tailor's space): a flat strap necklace with seed pendants at the base of the neck,
+  // snakes round both upper arms under the sleeves, drops at the ears, the myrtle wreath over the veil, silver chains
+  // across the crown under it
+  const around = (y, test) => { let rx = 0, z0 = 9, z1 = -9; for (let i = 0; i < B.N; i++) if (Math.abs(B.P[i * 3 + 1] - y) < .006 && test(B.dom[i])) { rx = Math.max(rx, Math.abs(B.P[i * 3])); z0 = Math.min(z0, B.P[i * 3 + 2]); z1 = Math.max(z1, B.P[i * 3 + 2]); } return {rx, rz: (z1 - z0) / 2, cz: (z1 + z0) / 2}; };
+  { const y = 1.478, n = around(y, d => d === "neck_01"), geos = [];
+    const band = new THREE.TorusGeometry(1, .0035, 3, 48); band.scale(n.rx + .006, n.rz + .007, 1.6); band.rotateX(Math.PI / 2); geos.push(band);
+    for (let i = 0; i < 17; i++) { const a = Math.PI / 2 + (i - 8) * .16, s = new THREE.SphereGeometry(.0032, 4, 3); s.scale(1, 1.9, .7);
+      s.translate(Math.cos(a) * (n.rx + .008), -.007, Math.sin(a) * (n.rz + .009)); geos.push(s); }
+    mount(p, "neck_01", new THREE.Mesh(mergeGeometries(geos.map(g => g.toNonIndexed())), gold), new THREE.Vector3(0, y, n.cz), [.2, 0, 0]); }
+  for (const s of ["l", "r"]) { const a = armletFit(p, B, s, .45); p.bones["upperarm_" + s].attach(a); }
+  { let ear = 0; for (let i = 0; i < B.N; i++) if (B.dom[i] === "Head" && B.P[i * 3 + 1] > 1.58 && B.P[i * 3 + 1] < 1.72) ear = Math.max(ear, Math.abs(B.P[i * 3]));
+    for (const sx of [-1, 1]) { let lobe = null; for (let i = 0; i < B.N; i++) if (B.dom[i] === "Head" && B.P[i * 3] * sx > ear - .014 && B.P[i * 3 + 1] > 1.55 && (!lobe || B.P[i * 3 + 1] < lobe[1])) lobe = [B.P[i * 3], B.P[i * 3 + 1], B.P[i * 3 + 2]];
+      if (!lobe) continue; const e = new THREE.Mesh(new THREE.SphereGeometry(.0038, 6, 4), gold), d = new THREE.Mesh(new THREE.SphereGeometry(.0032, 6, 4), gold); d.scale.y = 1.6; d.position.y = -.011; e.add(d); e.userData.fitted = true;
+      mount(p, "Head", e, new THREE.Vector3(lobe[0] - sx * .004, lobe[1] - .004, lobe[2])); } }
+  // the wreath and chains: ringed round the hair a little below its top, the wreath out over the veil
+  const P = p.headPts || [];
+  if (P.length) { let ty = -9; for (let i = 1; i < P.length; i += 3) ty = Math.max(ty, P[i]);
+    const y = ty - .045; let cx = 0, cz = 0, n = 0; const xs = [], zs = [];
+    for (let i = 0; i < P.length; i += 3) if (Math.abs(P[i + 1] - y) < .01) { cx += P[i]; cz += P[i + 2]; n++; }
+    cx /= n || 1; cz /= n || 1;
+    for (let i = 0; i < P.length; i += 3) if (Math.abs(P[i + 1] - y) < .01) { xs.push(Math.abs(P[i] - cx)); zs.push(Math.abs(P[i + 2] - cz)); }
+    const pct = (a, q) => (a.sort((m, k) => m - k), a[Math.floor(a.length * q)] || .09);
+    const rx = pct(xs, .97), rz = pct(zs, .97);
+    if (pin) { // the pin's slim gold band, set in the hair and tipped down toward the brow (no veil, no chains)
+      // (fitted to the middle of the hair's outline at that height, not its average point: the knot and the swept side
+      // pull the average off centre, and the band stood out on one side like a halo)
+      const yb = y - .03; let x0 = 9, x1 = -9, z0 = 9, z1 = -9;
+      for (let i = 0; i < P.length; i += 3) if (Math.abs(P[i + 1] - yb) < .008) { x0 = Math.min(x0, P[i]); x1 = Math.max(x1, P[i]); z0 = Math.min(z0, P[i + 2]); z1 = Math.max(z1, P[i + 2]); }
+      if (x1 < x0) { x0 = cx - rx; x1 = cx + rx; z0 = cz - rz; z1 = cz + rz; }
+      const band = new THREE.Mesh(goldWreath((x1 - x0) / 2 + .002, (z1 - z0) / 2 + .002, {leaves: 22, wire: .0022}), goldLeaf); band.userData.fitted = true;
+      mount(p, "Head", band, new THREE.Vector3((x0 + x1) / 2, yb, (z0 + z1) / 2), [-.18, 0, 0]); return; }
+    const wr = new THREE.Mesh(goldWreath(rx + .008, rz + .008), goldLeaf); wr.userData.fitted = true;
+    mount(p, "Head", wr, new THREE.Vector3(cx, y, cz), [-.1, 0, 0]);
+    const silver = new THREE.MeshStandardMaterial({color: 0xc9cbcf, roughness: .25, metalness: 1}), geos = [];
+    for (const [dz, k] of [[-.025, .95], [-.05, .85]]) { const pts = []; for (let i = 0; i <= 16; i++) { const a = Math.PI * (.1 + .8 * i / 16), x = -Math.cos(a) * (rx + .002) * k;
+        pts.push(new THREE.Vector3(x, Math.sin(a) * .03 * k, dz)); }
+      geos.push(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 16, .001, 3)); }
+    const ch = new THREE.Mesh(mergeGeometries(geos), silver); ch.userData.fitted = true; mount(p, "Head", ch, new THREE.Vector3(cx, y, cz)); }
+}
+// a gold snake round the upper arm, sized to the arm itself, at t of the way from the shoulder to the elbow
+function armletFit(p, B, side, t) {
+  const pts = []; for (let i = 0; i <= 60; i++) { const u = i / 60, a = u * Math.PI * 2 * 2.6; pts.push(new THREE.Vector3(Math.cos(a) * .042, u * .05 - .025, Math.sin(a) * .042)); }
+  const a = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 36, .0034, 4), gold);
+  const s = p.bones["upperarm_" + side].getWorldPosition(new THREE.Vector3()), e = p.bones["lowerarm_" + side].getWorldPosition(new THREE.Vector3());
+  p.root.add(a); a.position.copy(s).lerp(e, t); a.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), e.clone().sub(s).normalize());
+  /* (sized to the arm there: its own thickness, measured round the bone in the tailor's space) */
+  const toN = B.toNorm || new THREE.Matrix4(), sN = s.clone().applyMatrix4(toN), eN = e.clone().applyMatrix4(toN), rs = [], q = new THREE.Vector3();
+  const ax = eN.clone().sub(sN).normalize(), m = sN.clone().lerp(eN, t);
+  for (let i = 0; i < B.N; i++) if (B.dom[i] === "upperarm_" + side) { q.set(B.P[i * 3], B.P[i * 3 + 1], B.P[i * 3 + 2]).sub(m); const along = q.dot(ax); if (Math.abs(along) < .012) rs.push(q.addScaledVector(ax, -along).length()); }
+  rs.sort((u, v) => u - v); a.scale.setScalar(((rs[Math.floor(rs.length * .6)] || .035) + .003) / .042); a.updateMatrixWorld(true);
+  return a;
+}
+// Mikon to his sheet: the long chiton of undyed oatmeal wool and linen with its one woven stripe above the hem, the dark
+// wool cord, the warm charcoal himation, worn brown sandals, two dull gold pins; a small leather purse on the cord
+function mikonSheet(p, B, body) {
+  const M = SHEET;
+  M.oatmeal ||= new THREE.MeshStandardMaterial({name: "wool-linen", color: 0xffffff, map: bandTex("#bfae8e", [[.0085, .017, "#a99878"]]), roughness: .95, side: THREE.DoubleSide});
+  M.charcoal ||= new THREE.MeshPhysicalMaterial({name: "wool", color: 0x2b2622, roughness: .9, sheen: .35, sheenRoughness: .8, sheenColor: new THREE.Color(0x5a524a), side: THREE.DoubleSide,
+    polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2}); /* (drawn over the chiton where the two lie a few millimetres apart) */
+  M.brown ||= new THREE.MeshStandardMaterial({name: "cord", color: 0x4a3626, roughness: .92});
+  M.leather ||= new THREE.MeshStandardMaterial({name: "leather", color: 0x4a3626, roughness: .6, side: THREE.DoubleSide});
+  M.dullGold ||= new THREE.MeshStandardMaterial({name: "dull gold", color: 0xc9a24a, roughness: .55, metalness: .8});
+  const w = wearSewn(p, [["mikon_chiton", M.oatmeal, 0], ["mikon_himation", M.charcoal, 1], ["mikon_cord", M.brown, 2], ["mikon_pins", M.dullGold, 2], ["mikon_sandals", M.leather, 0]]);
+  // the skin under the clothes isn't drawn: the chiton covers him to the middle of the shin, the himation over it
+  p.coverBy = {stand: w.stand, sit: w.sit, legs: [.34 * p.root.scale.y, .85 * p.root.scale.y]};
+  // the purse, on the cord at his right hip, in front
+  const hip = p.bones.pelvis.getWorldPosition(new THREE.Vector3()).applyMatrix4(B.toNorm || new THREE.Matrix4());
+  let fz = -9; for (let i = 0; i < B.N; i++) if (Math.abs(B.P[i * 3 + 1] - (hip.y + .02)) < .02 && Math.abs(B.P[i * 3] + .1) < .03) fz = Math.max(fz, B.P[i * 3 + 2]);
+  const purse = new THREE.Mesh(new THREE.SphereGeometry(.035, 10, 7), M.leather); purse.scale.set(1, 1.25, .55);
+  mount(p, "pelvis", purse, new THREE.Vector3(-.1, hip.y - .02, fz + .055));
 }
 // Eurydice's wedding dress: ivory silk in fine pleats with a liquid sheen, draped like a sari over one shoulder.
 // A one-shoulder bodice; a pleated sash crossing from the left shoulder to the right hip; the midriff bare; a skirt slung
@@ -1136,18 +1378,19 @@ function rbClips(ASSETS, female) {
   return RBCLIPS[key] = out;
 }
 const VISEMES = ["AA_VI_10_aa", "AA_VI_11_E", "AA_VI_13_O", "AA_VI_12_I", "AA_VI_14_U", "AA_VI_01_PP", "AA_VI_07_SS", "AA_VI_02_FF"];
-function makeFace(root) {
+function makeFace(root, {lid = 0} = {}) { // lid: how far the upper lids rest down over the eyes (a bare face looks less startled)
   const meshes = []; root.traverse(o => { if (o.isSkinnedMesh && o.morphTargetDictionary && Object.keys(o.morphTargetDictionary).length) meshes.push(o); });
   const toon = meshes.some(m => "face_blink" in m.morphTargetDictionary);
   const put = (n, v) => { for (const m of meshes) { const i = m.morphTargetDictionary[n]; if (i !== undefined) m.morphTargetInfluences[i] = v; } };
   const w = {}, set = (n, v) => { w[n] = v; if (!toon) put(n, v); };
   let nextBlink = performance.now() + 1500 + Math.random() * 3000, blinkAt = 0, vis = VISEMES[0], visT = 0;
+  if (lid) { set("AK_09_EyeBlinkLeft", lid); set("AK_10_EyeBlinkRight", lid); }
   return {
     ok: meshes.length > 0, set,
     update(now, speaking, level) {
       // blink every few seconds, sometimes twice
       if (now > nextBlink) { blinkAt = now; nextBlink = now + (Math.random() < .2 ? 260 : 2200 + Math.random() * 4200); }
-      const b = Math.max(0, 1 - Math.abs(now - blinkAt - 70) / 70);
+      const b = lid + (1 - lid) * Math.max(0, 1 - Math.abs(now - blinkAt - 70) / 70);
       set("AK_09_EyeBlinkLeft", b); set("AK_10_EyeBlinkRight", b);
       // speech: the mouth follows the loudness of the voice, moving between vowel and consonant shapes
       // if the voice can't be measured (a muted phone, say), the mouth still moves in the rhythm of speech
@@ -1213,7 +1456,8 @@ function makeRealPerson(id, look, {ASSETS, scene, scale, seated = false, asset, 
   tailor.skeleton = skel; tailor.bindMatrix = new THREE.Matrix4();
   tailor.userData = {toNorm: norm, fromNorm: norm.clone().invert(), home: root, skel};
   const hand = n => w(n).applyMatrix4(norm), wrist = Math.min(Math.abs(hand("Bip01_L_Hand").x), Math.abs(hand("Bip01_R_Hand").x)) + .012; // the sleeves end at the wrist joint
-  const person = {root, bones, body: ref, norm: {k, turn}, female, wrist, toon, bare};
+  const person = {root, bones, body: ref, norm: {k, turn}, female, wrist, toon, bare, seat: {value: seated ? 1 : 0},
+    clothSet: bare ? ASSETS["bare_" + id + "_cloth"] || null : null}; // (a bare body's own sewn clothes, when it has them)
   if (!toon) { // the head and hair, measured, so crowns, wreaths and earrings sit on this head (they were all at one height for everyone, 19 Nov)
     const v = new THREE.Vector3(), pts = [], skin = [];
     for (const o of skins) { const nm = [].concat(o.material)[0].name; if (!/head|opacity/i.test(nm)) continue; const pos = o.geometry.attributes.position, isSkin = /head/i.test(nm);
@@ -1236,11 +1480,13 @@ function makeRealPerson(id, look, {ASSETS, scene, scale, seated = false, asset, 
     const m = o.material.clone();
     m.onBeforeCompile = sh => {
       if (m.userData.skinTone) skinShader(sh, m); // (an animated character's own skin colour)
-      sh.uniforms.uFP = fp; sh.uniforms.uHH = hh; sh.uniforms.uCover = person.cover;
-      sh.fragmentShader = "uniform float uFP; uniform float uHH; uniform vec2 uCover;\n" + sh.fragmentShader;
-      sh.vertexShader = `attribute vec3 aBind; attribute float aHand; varying vec3 vB; varying float vH; ${bare ? "attribute float aTorso; varying float vT;" : ""}\n` + sh.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>\nvB = aBind; vH = aHand; ${bare ? "vT = aTorso;" : ""}`);
-      sh.fragmentShader = `varying vec3 vB; varying float vH; ${bare ? "varying float vT;" : ""}\n` + sh.fragmentShader.replace("void main() {", `void main() {
+      sh.uniforms.uFP = fp; sh.uniforms.uHH = hh; sh.uniforms.uCover = person.cover; sh.uniforms.uSeat = person.seat;
+      const cov = bare && person.coverBy; // (sewn clothes: the skin they cover, measured per vertex, standing and seated)
+      sh.fragmentShader = "uniform float uFP; uniform float uHH; uniform vec2 uCover; uniform float uSeat;\n" + sh.fragmentShader;
+      sh.vertexShader = `attribute vec3 aBind; attribute float aHand; varying vec3 vB; varying float vH; ${bare ? "attribute float aTorso; varying float vT;" : ""} ${cov ? "attribute vec2 aCover; varying vec2 vC;" : ""}\n` + sh.vertexShader.replace("#include <begin_vertex>", `#include <begin_vertex>\nvB = aBind; vH = aHand; ${bare ? "vT = aTorso;" : ""} ${cov ? "vC = aCover;" : ""}`);
+      sh.fragmentShader = `varying vec3 vB; varying float vH; ${bare ? "varying float vT;" : ""} ${cov ? "varying vec2 vC;" : ""}\n` + sh.fragmentShader.replace("void main() {", `void main() {
         ${bare && person.hide ? `if (vH < .6 && (${person.hide})) discard;` : ""}
+        ${cov ? "if (vH < .6 && mix(vC.x, vC.y, uSeat) > .5) discard;" : ""}
         ${toon ? "" : `if (vH < .6 && abs(vB.x) < .72 && vB.y > ${low.toFixed(2)} && vB.y < 1.5 && (vB.y > .95 || abs(vB.x) > .28)) discard;`}
         ${toon ? "" : "if (vB.y > 1.46 && abs(vB.x) < .22) discard;"}
         if (vH < .6 && abs(vB.x) < .2 && vB.y > uCover.x && vB.y < uCover.y) discard; // (thighs under a robe: sitting, they pushed through it)
@@ -1250,7 +1496,7 @@ function makeRealPerson(id, look, {ASSETS, scene, scale, seated = false, asset, 
         ${toon ? "" : `if (vB.y < ${low.toFixed(2)} && abs(vB.x) < .6) { float l = dot(diffuseColor.rgb, vec3(.3,.59,.11)); diffuseColor.rgb = vec3(.26,.17,.11) * (.55 + l * .9); }`}
         ${bare ? "diffuseColor.rgb = mix(diffuseColor.rgb, texture2D(map, vMapUv, 3.).rgb, .38);" : ""}`); /* (bare skin: the freckles softened a little toward the skin's own tone; full strength, they read as a rash) */
     };
-    m.customProgramCacheKey = () => "rbbody" + low + wrist.toFixed(3) + toon + (bare ? person.hide : "");
+    m.customProgramCacheKey = () => "rbbody" + low + wrist.toFixed(3) + toon + (bare ? person.hide + !!person.coverBy : "");
     o.material = m;
   }
   // dress: long sleeves, long hems, a high neckline, so nothing modern shows
@@ -1261,6 +1507,7 @@ function makeRealPerson(id, look, {ASSETS, scene, scale, seated = false, asset, 
   person.clothAsset = toon && !female && !seated ? ASSETS.toon_chiton_short : null; // (seated, the knees came through its skirt: a seated settling is still to come)
   try { look.dress(person, study(tailor), tailor); } finally { TOONDRESS = false; LONG = false; WRIST = .675; SEATED = false; NECKLINE = NECKLINE_LOW; [FNECK, FUPPER] = keepF; }
   if (person.cloth) clothOn(person, person.cloth.asset, person.cloth.color);
+  if (bare && person.coverBy) { coverMask(person, bodyParts); dropCovered(bodyParts); }
   if (toon && !female && !person.noNeckband) { // the animated man's body ends in a ragged edge where his modern collar was: a neckband in the tunic's colour covers it
     let tunic = null; root.traverse(o => { if (!tunic && o.userData.garment && o.userData.own && o.userData.top > 1.3) tunic = o; });
     if (tunic) put(person, drape(tailor, {from: 1.495, to: 1.39, mat: cloth(tunic.material.color.getHex()), off: .011, flare: .004, folds: 0, step: .02,
@@ -1294,10 +1541,11 @@ function makeRealPerson(id, look, {ASSETS, scene, scale, seated = false, asset, 
   root.scale.setScalar(scale);
   const clips = toon ? toonClips(src, ASSETS["rb_anims_" + (female ? "f" : "m")], rbClips(ASSETS, female), {real: bare}) : rbClips(ASSETS, female), mixer = new THREE.AnimationMixer(root);
   if (toon) { const swing = hairSprings(root), tick = mixer.update.bind(mixer); mixer.update = dt => { tick(dt); swing(dt); return mixer; }; } // hair settles after the body moves
-  person.expr = makeFace(root); person.clips = clips;
+  person.expr = makeFace(root, {lid: 0}); person.clips = clips;
   Object.assign(person, {mixer, action: null, current: null, speaking: false, play(name, fade = .35) {
     const want = CLIPMAP[name] || name, clip = clips[want] || clips.idle;
     if (!clip || this.current === name) return;
+    if (this.sitCloth) this.sitCloth(/^sit/.test(want) || want === "choke"); // (sewn clothes: the seated drape for the seated clips)
     const a = mixer.clipAction(clip); a.timeScale = 1; a.reset().fadeIn(fade).play();
     if (want === "crouchin") { a.setLoop(THREE.LoopOnce); a.clampWhenFinished = true; }
     if (want === "walk" && name === "Push_Loop") a.timeScale = .45;
@@ -1314,15 +1562,15 @@ function makeRealPerson(id, look, {ASSETS, scene, scale, seated = false, asset, 
 
 // A garment sewn and settled in Blender, put on: its skin bound to this person's own bones (found by name), with the
 // bind it was settled in, which is this body's rest pose, so it follows every animation, every body shape, every fix.
-function clothOn(p, asset, color) {
-  let sm = null; asset.scene.traverse(o => { if (o.isSkinnedMesh && !sm) sm = o; }); if (!sm) return;
+function clothOn(p, asset, color, {mesh: name, material} = {}) {
+  let sm = null; asset.scene.traverse(o => { if (o.isSkinnedMesh && !sm && (!name || o.name === name)) sm = o; }); if (!sm) return;
   const byName = {}; p.root.traverse(o => { if (o.isBone || !byName[o.name]) byName[o.name] = o; }); /* (bones first; the rig's own root node can be a joint too) */
   const bones = sm.skeleton.bones.map(b => byName[b.name]); if (bones.some(b => !b)) { console.warn("cloth: bones missing"); return; }
-  const mat = drapeCloth(color, "jersey").clone(); mat.side = THREE.DoubleSide; mat.normalMap = null; /* (the folds are real now: the painted ones only striped it) */
+  const mat = material || Object.assign(drapeCloth(color, "jersey").clone(), {side: THREE.DoubleSide, normalMap: null}); /* (the folds are real now: the painted ones only striped it) */
   const mesh = new THREE.SkinnedMesh(sm.geometry, mat); p.bones.pelvis.parent.add(mesh);
   mesh.position.copy(sm.position); mesh.quaternion.copy(sm.quaternion); mesh.scale.copy(sm.scale); mesh.updateMatrixWorld(true);
   mesh.bind(new THREE.Skeleton(bones, sm.skeleton.boneInverses.map(m => m.clone())), sm.bindMatrix.clone());
-  mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.userData.garment = mesh.userData.own = true; mesh.userData.top = 1.45;
+  mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.userData.garment = mesh.userData.own = true; mesh.userData.top = 1.45; mesh.name = sm.name;
   return mesh;
 }
 

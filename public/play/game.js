@@ -20,7 +20,7 @@ import { PROPS, LOW, rockify, place } from "./props.js";
 import { groundHeight } from "./meadow.js";
 import { makeHound, animateHound, rigHound } from "./hound.js";
 import { makeCastMember, oar, mount, hold, makeExtra, cloneExtra } from "./people.js";
-import { prepareToon, prepareBare } from "./toon.js";
+import { prepareToon, prepareBare, prepareCloth } from "./toon.js";
 import { buildFarBank, FAR } from "./farbank.js";
 import { placeTrinkets, showFound, openCodex, save } from "./lore.js";
 import { lyreInit, pluck } from "./music.js";
@@ -685,9 +685,12 @@ const REAL = ["hermes", "charon", "mikon", "orpheus", "elpenor", "theseus", "pir
 const ASSETS = {}, CLIPS = {};
 const TOON_F = ["persephone", "eurydice", "aunt", "thea", "dancer"];
 const CARTOON = new URLSearchParams(location.search).has("toon");
-const TOON_V = 4; // bump when a character file changes, so no browser keeps an old one
-// /play/?bare: Thea as a realistic bare body (MakeHuman, CC0) dressed only in the game's own gown, for the owner to judge
-const BARE = new URLSearchParams(location.search).has("bare");
+const TOON_V = 5; // bump when a character file changes, so no browser keeps an old one
+// Bare bodies (MakeHuman, CC0) in clothes sewn in Blender (tools/blender) to Karnika's costumes board (docs/PLAN-costumes.md).
+// Thea wears the pin's gown this way by default (Stage 1, 17 December 2026); /play/?realthea brings back the realistic
+// Thea. /play/?bare puts Mikon on his bare body too, for the owner to judge (his turn is Stage 2).
+const SHEET = ["thea", "mikon"];
+const BARE_IDS = (q => SHEET.filter(n => q.has("bare") || (n === "thea" && !CARTOON && !q.has("realthea"))))(new URLSearchParams(location.search)); // (the cartoon cast keeps its own Thea)
 // /play/?l1: the rebuilt level 1 (docs/PLAN-level1.md). Everything new for it hangs off this switch until it becomes the
 // real level; for now it only marks the page, so the normal game is untouched.
 const L1 = new URLSearchParams(location.search).has("l1");
@@ -704,7 +707,7 @@ async function loadAssets(progress) {
     list.push("toon/rain", "toon/snow", "toon/chiton_short");
   }
   list.push("toon/cerberus", ...PROPS.map(n => "props/" + n), ...LOW.map(n => "props/lo/" + n));
-  if (BARE) list.push("bare/thea");
+  for (const n of BARE_IDS) { list.push("bare/" + n, "bare/" + n + "_cloth"); if (list.includes("rb/" + n)) list.splice(list.indexOf("rb/" + n), 1); } // (the realistic file isn't needed then)
   let done = 0;
   await Promise.all(list.map(async n => { ASSETS[n.replace("rb/", "rb_").replace("crowd/", "crowd_").replace("toon/", "toon_").replace("props/", "props_").replace("bare/", "bare_")] = await gltf.loadAsync(`assets/${n}.glb${/^(toon|bare)\//.test(n) ? "?v=" + TOON_V : ""}`); progress(++done / list.length); }));
   if (CARTOON) {
@@ -713,7 +716,7 @@ async function loadAssets(progress) {
     for (let i = 0; i < 9; i++) ASSETS["crowd_f" + i] = ASSETS.toon_rain;
     for (let i = 0; i < 10; i++) ASSETS["crowd_m" + i] = ASSETS.toon_snow;
   }
-  if (BARE) ASSETS.rb_thea = prepareBare(ASSETS.bare_thea);
+  for (const n of BARE_IDS) { ASSETS["rb_" + n] = prepareBare(ASSETS["bare_" + n]); prepareCloth(ASSETS["bare_" + n + "_cloth"]); }
   for (const a of ASSETS.anims.animations) CLIPS[a.name] = a;
   dressWorld();
   rigHound(hound, ASSETS.toon_cerberus); // the real dog takes over from the puppet
@@ -1941,8 +1944,8 @@ async function weddingFilm({skip = false, part = "cold"} = {}) { // skip: the op
     // through his eyes: the faces leaning in, the sound going, the light going
     const h = new THREE.Vector3(); PLAYER.bones.Head.getWorldPosition(h);
     // the people he loves, gathered round, looking down at him
-    const eye = h.clone().add(V(0, -.3, .1)), ring = [["kleio", -.45], ["thea", .15], ["lykon", .7], ["nikias", -1.1]];
-    for (const [k, a] of ring) { const p = cast[k], at = eye.clone().add(V(Math.sin(a) * 1.2, 0, Math.cos(a) * 1.2)); p.root.position.set(at.x, 0, at.z); p.root.rotation.set(0, Math.atan2(eye.x - at.x, eye.z - at.z), 0); p.root.rotateX(.36); p.play("listen"); p.expr.hold = {AK_03_BrowInnerUp: 1}; p.hideHands?.(true); } // tipped toward him, their hands would swing up into the lens
+    const eye = h.clone().add(V(0, -.3, .1)), ring = [["kleio", -.45], ["thea", .15, BARE_IDS.includes("thea") ? 1 : 1.2], ["lykon", .7], ["nikias", -1.1]]; // (the bare Thea is shorter: a step nearer, so her face is in the shot)
+    for (const [k, a, d = 1.2] of ring) { const p = cast[k], at = eye.clone().add(V(Math.sin(a) * d, 0, Math.cos(a) * d)); p.root.position.set(at.x, 0, at.z); p.root.rotation.set(0, Math.atan2(eye.x - at.x, eye.z - at.z), 0); p.root.rotateX(.36); p.play("listen"); p.expr.hold = {AK_03_BrowInnerUp: 1}; p.hideHands?.(true); } // tipped toward him, their hands would swing up into the lens
     camShot.active = true; camShot.snap = true; shot.cur = {}; camShot.pos.copy(eye); camShot.look.copy(eye).add(V(.2, .62, .85));
     { const t0 = performance.now(), id = shot.cur; (function sway() { if (shot.cur !== id) return; const u = (performance.now() - t0) / 1000; camShot.look.copy(eye).add(V(.2 + Math.sin(u * .7) * .18, .62 - u * .03, .85)); requestAnimationFrame(sway); })(); }
     PLAYER.setHead(false); PLAYER.hideHands?.(true); sound.setMuffle(500, 3); sound.heart(); sound.party(false);
