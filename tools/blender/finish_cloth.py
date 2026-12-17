@@ -88,12 +88,23 @@ def smooth(o, k=.3, it=2):
         for v, c in new.items(): v.co = c
     bm.to_mesh(o.data); bm.free()
 def tris(o): o.data.calc_loop_triangles(); return len(o.data.loop_triangles)
-def thin(o, target):
-    n = tris(o)
-    if n <= target: return
-    d = o.modifiers.new("thin", "DECIMATE"); d.ratio = target / n
-    bpy.context.view_layer.objects.active = o; bpy.ops.object.select_all(action="DESELECT"); o.select_set(True)
-    bpy.ops.object.modifier_apply(modifier="thin")
+def thin(o, target, keep_edges=None):
+    # (keep_edges: the cut edges (hem, neckline, armholes) are left whole and only the inside of the cloth is thinned:
+    # collapsed along a curved edge, the edge became a saw-tooth; a few passes, until it is within the target)
+    if keep_edges is None: keep_edges = KEEP_EDGES
+    for _ in range(4):
+        n = tris(o)
+        if n <= target * 1.01: return
+        if keep_edges:
+            bm = bmesh.new(); bm.from_mesh(o.data); edge = [v.index for v in bm.verts if v.is_boundary]; bm.free()
+            g = o.vertex_groups.get("_edge") or o.vertex_groups.new(name="_edge"); g.add(edge, 1.0, "REPLACE")
+        d = o.modifiers.new("thin", "DECIMATE"); d.ratio = target / n
+        if keep_edges: d.vertex_group = "_edge"; d.invert_vertex_group = True
+        bpy.context.view_layer.objects.active = o; bpy.ops.object.select_all(action="DESELECT"); o.select_set(True)
+        bpy.ops.object.modifier_apply(modifier="thin")
+        if keep_edges: o.vertex_groups.remove(o.vertex_groups["_edge"])
+        if not keep_edges: return
+KEEP_EDGES = False  # (set for Thea's pin cut below; the older garments keep their thinning as it was)
 def set_weights(o, Wt):
     for g in list(o.vertex_groups): o.vertex_groups.remove(g)
     for n in sorted({k for d in Wt for k in d}): o.vertex_groups.new(name=n)
@@ -499,6 +510,7 @@ def thea():
 
 # ---------- Thea in the pin's cut (sew.py --pin): the gown, the shoulder drape, the forearm panels, a broad gold belt ----------
 def thea_pin():
+    global KEEP_EDGES; KEEP_EDGES = not os.environ.get("NOKEEP")
     belt_z = sc["sew_belt_z"]
     names = ("chiton", "drape", "wing_l", "wing_r")
     ST = {n: bpy.data.objects[n + "_stand"] for n in names}; SI = {n: bpy.data.objects[n + "_sit"] for n in names}
@@ -537,6 +549,39 @@ def thea_pin():
             Wp = bind(o, ID, ID_BVH, wing_rule(s_, top - .05, top - .45), smooth_it=2); unpose(o, Wp, F_STAND)
         bpy.data.objects.remove(ID)
         log("standing pieces carried from the idle pose to rest")
+    # The bodice fitted (Karnika's "fix everything", 17 December): the simulation left the shoulder straps as crumpled
+    # flaps and pressed a dent into the back of the left shoulder that her skin showed through. The pin's bodice is
+    # fitted, so above the belt the gown is laid on the trunk (the body without its arms) at an even 9 mm, then smoothed
+    # while kept there: inner points among all their neighbours, edge points (armholes, neckline) only along their own
+    # edge, so each edge becomes one clean line. Fading in over 6 cm at the belt; the skirt keeps its simulated folds.
+    def fit_bodice(o, src, bvh, bz, gap=.011, arm_gap=.016, it=14):
+        tb = trunk_bvh(src); V = o.data.vertices; nb = neighbours(o)
+        bm = bmesh.new(); bm.from_mesh(o.data); bm.verts.ensure_lookup_table()
+        edge = [v.is_boundary for v in bm.verts]
+        enb = [[e.other_vert(v).index for e in v.link_edges if e.is_boundary] for v in bm.verts]; bm.free()
+        w = [ss(bz - .03, bz + .03, v.co.z) for v in V]
+        def onto(p):
+            loc, nrm, fi, d = tb.find_nearest(p)
+            if loc is not None: p = loc + nrm * gap
+            # (and clear of the whole body, arms included: at the armholes the arm is nearer than the trunk)
+            loc, nrm, fi, d = bvh.find_nearest(p)
+            if loc is not None and (p - loc).dot(nrm) < arm_gap and fi is not None:
+                if any(sum(x for k, x in VW[i].items() if k.startswith(ARMS)) >= .5 for i in src.data.polygons[fi].vertices):
+                    p = loc + nrm * arm_gap
+            return p
+        for i, v in enumerate(V):
+            if w[i] > 0: v.co = v.co.lerp(onto(v.co), w[i])
+        for _ in range(it):
+            new = {}
+            for i, v in enumerate(V):
+                ns = enb[i] if edge[i] else nb[i]
+                if w[i] <= 0 or not ns: continue
+                c = sum((V[j].co for j in ns), Vector()) / len(ns); new[i] = v.co.lerp(c, .5 * w[i])
+            for i, c in new.items(): V[i].co = c.lerp(onto(c), w[i])
+        log(o.name, "bodice fitted:", sum(1 for x in w if x > 0), "points")
+    # (off unless FITBODICE=1: measured on 17 December, laying the bodice on the trunk made 11 of 20 clips clip
+    # instead of 8, the arms passing into it; the shoulder notch it was for was the thinning's doing, fixed in thin())
+    if os.environ.get("FITBODICE"): fit_bodice(ST["chiton"], REST, REST_BVH, belt_z)
     # seated: the bodice is the standing one carried into the seated pose (the simulated one crumples as she bends);
     # from the hips down, the seated simulation, which drapes over the lap; blended across the hips
     sc.frame_set(F_SIT); bpy.context.view_layer.update()
@@ -551,6 +596,32 @@ def thea_pin():
             M = Matrix(((0, 0, 0, 0),) * 4)
             for k, x in acc.items(): M = M + S[k] * x
             v_si.co = v_si.co.lerp(M @ v_st.co, f)
+    # the drape over the bodice smoothed (the simulation crumpled it over the bust, and the candlelight caught every
+    # crease as white flecks): above the belt, smoothed among its neighbours (its edges along themselves) while kept
+    # at least 8 mm over the fitted gown, fading out over 6 cm at the belt so the skirt's folds stay
+    def smooth_over(o, gown, bz, body, it=10, gap=.008, skin=.014):
+        gb = BVHTree.FromObject(gown, bpy.context.evaluated_depsgraph_get()); V = o.data.vertices; nb = neighbours(o)
+        bm = bmesh.new(); bm.from_mesh(o.data); bm.verts.ensure_lookup_table()
+        edge = [v.is_boundary for v in bm.verts]; enb = [[e.other_vert(v).index for e in v.link_edges if e.is_boundary] for v in bm.verts]; bm.free()
+        w = [ss(bz - .03, bz + .03, v.co.z) * .6 for v in V]
+        for _ in range(it):
+            new = {}
+            for i, v in enumerate(V):
+                ns = enb[i] if edge[i] else nb[i]
+                if w[i] <= 0 or not ns: continue
+                new[i] = v.co.lerp(sum((V[j].co for j in ns), Vector()) / len(ns), w[i])
+            for i, c in new.items():
+                loc, nrm, fi, d = gb.find_nearest(c)
+                if loc is not None and d < .05:
+                    out = (c - loc); s_ = out.dot(nrm)
+                    if nrm.dot(c - Vector((0, CY, c.z))) < 0: nrm = -nrm; s_ = (c - loc).dot(nrm)
+                    if s_ < gap: c = c + nrm * (gap - s_)
+                loc, nrm, fi, d = body.find_nearest(c)  # (and off the skin where no gown lies under it: over the collarbone)
+                if loc is not None and d < .05 and (c - loc).dot(nrm) < skin: c = loc + nrm * skin
+                V[i].co = c
+        log(o.name, "smoothed over the gown above the belt")
+    if not os.environ.get("NODRAPE"):
+        smooth_over(ST["drape"], ST["chiton"], belt_z, REST_BVH); smooth_over(SI["drape"], SI["chiton"], sit_belt, SIT_BVH)
     for n in names:
         smooth(ST[n], .25, 2); smooth(SI[n], .25, 2)
         log(n, "cleared standing", clear_of(ST[n], REST_BVH, .004), "seated", clear_of(SI[n], SIT_BVH, .004))
