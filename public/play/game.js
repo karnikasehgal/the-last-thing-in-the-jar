@@ -1944,8 +1944,8 @@ async function weddingFilm({skip = false, part = "cold"} = {}) { // skip: the op
     // through his eyes: the faces leaning in, the sound going, the light going
     const h = new THREE.Vector3(); PLAYER.bones.Head.getWorldPosition(h);
     // the people he loves, gathered round, looking down at him
-    const eye = h.clone().add(V(0, -.3, .1)), ring = [["kleio", -.45], ["thea", .15, BARE_IDS.includes("thea") ? 1 : 1.2], ["lykon", .7], ["nikias", -1.1]]; // (the bare Thea is shorter: a step nearer, so her face is in the shot)
-    for (const [k, a, d = 1.2] of ring) { const p = cast[k], at = eye.clone().add(V(Math.sin(a) * d, 0, Math.cos(a) * d)); p.root.position.set(at.x, 0, at.z); p.root.rotation.set(0, Math.atan2(eye.x - at.x, eye.z - at.z), 0); p.root.rotateX(.36); p.play("listen"); p.expr.hold = {AK_03_BrowInnerUp: 1}; p.hideHands?.(true); } // tipped toward him, their hands would swing up into the lens
+    const eye = h.clone().add(V(0, -.3, .1)), ring = [["kleio", -.45], ["thea", .15, ...(BARE_IDS.includes("thea") ? [.95, .17] : [1.2])], ["lykon", .7], ["nikias", -1.1]]; // (the bare Thea is shorter: a step nearer and on a hidden box (her feet are out of the shot), so her whole face clears the subtitle)
+    for (const [k, a, d = 1.2, lift = 0] of ring) { const p = cast[k], at = eye.clone().add(V(Math.sin(a) * d, 0, Math.cos(a) * d)); p.root.position.set(at.x, lift, at.z); p.root.rotation.set(0, Math.atan2(eye.x - at.x, eye.z - at.z), 0); p.root.rotateX(.36); p.play("listen"); p.expr.hold = {AK_03_BrowInnerUp: 1}; p.hideHands?.(true); } // tipped toward him, their hands would swing up into the lens
     camShot.active = true; camShot.snap = true; shot.cur = {}; camShot.pos.copy(eye); camShot.look.copy(eye).add(V(.2, .62, .85));
     { const t0 = performance.now(), id = shot.cur; (function sway() { if (shot.cur !== id) return; const u = (performance.now() - t0) / 1000; camShot.look.copy(eye).add(V(.2 + Math.sin(u * .7) * .18, .62 - u * .03, .85)); requestAnimationFrame(sway); })(); }
     PLAYER.setHead(false); PLAYER.hideHands?.(true); sound.setMuffle(500, 3); sound.heart(); sound.party(false);
