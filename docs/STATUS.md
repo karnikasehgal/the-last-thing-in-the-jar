@@ -7,6 +7,7 @@
 - **Speed (laptop, two runs, 12 Nov):** river bank 54 to 55 fps, wedding 53 to 60 fps. Phone (emulated): river bank 46 fps, wedding 31 to 41 fps with slow moments at 20. First load 73.2 MB (budget 60). Details in `docs/budgets.md`.
 - **Cache version:** `coin-v69` on the laptop (Chapter II fixes, 17 Nov); the public site is `coin-v78` (deployed 18 November 2026 with Karnika's yes: both chapters' fixes). **Public site:** coin.klickbaitbyk.com updated to this version on 13 November 2026 with Karnika's yes (it was on `coin-v13`). Normal game: https://coin.klickbaitbyk.com/play/ · new wedding: https://coin.klickbaitbyk.com/play/?fix
 - **Branches not merged:** `cast-build` (bare 3D Thea and Mikon) and `clothes-agent` (cloth experiments); both wait for the character overhaul in the later lists.
+- **New plan, waiting for your "go" (18 December):** `docs/PLAN-myth-versions.md` (v1): every ancient version of a myth as a red thread in the Codex, Chapter I's cast first, words before code, no cost. It also found four small source mistakes (the "six seeds" in `lore.js` and `game-design.md`, Orpheus "always looks back" in `accuracy.md`), not fixed yet.
 - **Waiting for your yes:** fixing the small doc errors reported in chat; approving the light rocks (`look-test/Rocks before vs after.jpg`); scrubbing old Claude credit lines from git history.
 
 ## Thea's costume, one character at a time (7 December 2026, branch `costumes/thea`, not merged, not on the public site)
