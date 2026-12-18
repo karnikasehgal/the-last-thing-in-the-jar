@@ -36,6 +36,6 @@ What comes from the ancient sources, what is a variant, and what we made up.
 | The one condition: don't look back until you're out | **Ancient** | Virgil and Ovid |
 | Eurydice limping from her wound | **Ancient** | Ovid: "she came with slow steps, from her wound" |
 | She says only "goodbye" as she goes | **Ancient** | Ovid: a last farewell he barely heard |
-| You can choose not to look back | **Invented** | In every ancient version, he does |
+| You can choose not to look back | **A minority ancient version** | Virgil and Ovid have him look back, and Plato says the gods gave him only a phantom (*Symposium* 179d). But Isocrates (*Busiris* 8), Diodorus (4.25.4) and Euripides (*Alcestis* 357 to 362) have him bring her back. None of those three mentions the rule about not looking |
 | A white cypress and a spring to the left of the House of Hades, the Lake of Memory to the right | **Ancient** | The Orphic gold tablets (Petelia, Hipponion) |
 | The way up is a sea cave | **Our staging** | Orpheus is said to have gone down at Taenarum, a cave by the sea at the southern tip of Greece |

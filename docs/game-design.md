@@ -27,7 +27,7 @@ Everything follows the ancient sources (mostly Virgil's *Aeneid* 6, Homer's *Ody
 | V | **Heracles** | Apollodorus 2.5.12 | The twelfth labour: bring up Cerberus | Hades says yes, but only without weapons. Wrestle the three-headed dog (a boss fight). On the way, free Theseus from his chair. Pirithous can't be freed, and the game makes you try. |
 | VI | **Aeneas** | Virgil *Aeneid* 6 | Find his father Anchises in Elysium | First find the golden bough by following Venus' doves. Cross with the Sibyl, put Cerberus to sleep with the honey cake, meet Dido (she won't speak to you), choose the right road at the Fork, and lay the bough at Persephone's door. |
 | VII | **Sisyphus** | Theognis, Pherecydes, *Odyssey* 11 | Cheat death (again) | A comic stealth chapter: talk your way back up past Hades. It ends where his story ends, with the boulder, which you can push forever. |
-| VIII | **Persephone** | Homeric Hymn to Demeter | Decide | The finale, played as the queen of the dead: six seeds, the bargain, and a choice about everyone you met along the way. |
+| VIII | **Persephone** | Homeric Hymn to Demeter | Decide | The finale, played as the queen of the dead: the pomegranate seeds (one in the hymn, three or seven in Ovid), the bargain, and a choice about everyone you met along the way. |
 
 ### Chapter I, reworked
 - **Cerberus moves to the far bank**, where the sources put him. The honey cake moves with him.
