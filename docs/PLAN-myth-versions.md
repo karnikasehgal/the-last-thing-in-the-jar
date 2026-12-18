@@ -94,12 +94,12 @@ No ancient teller checked gives **six** seeds. See "Mistakes found" below.
 - The exact title of John Heath's 1994 article.
 - The Latin of *Aeneid* 6.617 to 618 and *Georgics* 4 against the English line numbers.
 
-### Mistakes found while checking (small fixes, not part of this plan)
+### Mistakes found while checking (small fixes, not part of this plan; all four fixed on 18 December, commit 8afba6f)
 1. `public/play/lore.js`, the pomegranate box: the Codex text says "The hymn says one; later tellers say six", and the riddle's answers are "Six", "Three", "Twelve" with Six as the right one. The ancient later tellers say three (*Fasti*) or seven (*Metamorphoses*). Six is a modern retelling. As built, a player who answers "Three" (Ovid's own number) is marked wrong.
 2. `docs/game-design.md`, Chapter VIII: "six seeds". Same problem.
 3. `docs/accuracy.md`, Chapter II: "You can choose not to look back: Invented. In every ancient version, he does." Isocrates, Diodorus and Euripides all have him bring her back (they don't mention the no-looking rule). The verdict should become "A minority ancient version".
 4. `lore.js` cites only Apollodorus for Theseus; Diodorus and Virgil are worth adding when the Versions page is built.
-Recommended: fix all four as one small fix when Karnika says so (a few lines, no art change).
+Fixed on 18 December (Karnika: "Fix the four"), text only. The seed box still shows six little seeds as a 3D object; changing that would be an art change and needs her yes.
 
 ## 5. How versions show up in play (small, and inside the art bible)
 Three pieces, smallest first. Each one reuses something that exists or is already planned.
@@ -135,7 +135,7 @@ Not in this plan: whole alternate chapters per version (for example, playing Orp
 The order in `CLAUDE.md` is: `PLAN-fixes`, then `PLAN-level1` Stage 0 (A1 to A3 left), then level 1 Stage 1 onward, then `PLAN-hell`. The costumes plan (Thea, Stage 1, items 3 and 5 still open) is the work in hand right now.
 
 Recommended slot:
-- **Step 0 (writing only, no game code):** fix the four mistakes in section 4 (a small fix) and write the Chapter I Versions text into this doc for Karnika to read (assumption A1). This can happen whenever Karnika says, because it doesn't touch the game or the costume branch.
+- **Step 0 (writing only, no game code):** write the Chapter I Versions text into this doc for Karnika to read (assumption A1). This can happen whenever Karnika says, because it doesn't touch the game or the costume branch.
 - **Step 1 (the Codex Versions page, behind `?versions`):** after Thea's costume Stage 1 is signed off, slotted in with level 1 when the Codex gets its handwritten look. Karnika chooses the exact moment.
 - **Step 2 (branching red threads):** only after the level 1 red thread exists and passes its speed test (`PLAN-level1` A2).
 - **Step 3 (other chapters' versions):** only after Chapter I is playable and Karnika says so.
@@ -143,7 +143,7 @@ Recommended slot:
 ## 10. Stages
 
 ### Stage 0: Words first (no code)
-- **Deliverable:** the four small fixes from section 4; a "Versions" text for Charon, Elpenor, Theseus and Pirithous, Cerberus, Mikon and Elpis, added to this doc; the five unchecked sources either checked or dropped.
+- **Deliverable:** (the four small fixes from section 4 are already done); a "Versions" text for Charon, Elpenor, Theseus and Pirithous, Cerberus, Mikon and Elpis, added to this doc; the five unchecked sources either checked or dropped.
 - **Acceptance:** every line traces to a checked source or says "Our guess". Karnika reads Theseus's page and says it's fun (A1).
 - **Evidence:** the text itself, with sources.
 - **Gate:** Karnika says "build it".
